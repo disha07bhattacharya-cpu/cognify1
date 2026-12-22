@@ -4,6 +4,7 @@ import express from "express";
 import {
   createCourse,
   getAllCourses,
+  getInstructorCourses,
   getSingleCourse,
   updateCourse,
     deleteCourse,
@@ -29,6 +30,12 @@ router.get(
   getAllCourses
 );
 
+router.get(
+  "/mine",
+  protect,
+  authorizeRoles("instructor", "admin"),
+  getInstructorCourses
+);
 
 // GET SINGLE COURSE
 router.get("/:id", getSingleCourse);

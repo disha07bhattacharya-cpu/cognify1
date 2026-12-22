@@ -1,11 +1,6 @@
 
 import Razorpay from "razorpay";
 
-const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID,
-  key_secret: process.env.RAZORPAY_KEY_SECRET,
-});
-
 export const createPaymentOrder = async (req, res) => {
   try {
     const { amount, courseId } = req.body;
@@ -16,6 +11,18 @@ export const createPaymentOrder = async (req, res) => {
         message: "Amount and Course ID are required",
       });
     }
+
+    if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
+      return res.status(503).json({
+        success: false,
+        message: "Payment service is not configured",
+      });
+    }
+
+    const razorpay = new Razorpay({
+      key_id: process.env.RAZORPAY_KEY_ID,
+      key_secret: process.env.RAZORPAY_KEY_SECRET,
+    });
 
     const options = {
       amount: Number(amount) * 100,

@@ -13,12 +13,19 @@ const cookieOptions = {
 // 1. REGISTER USER
 export const registerUser = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const { name, email, password, role = "student" } = req.body;
 
     if (!name || !email || !password) {
       return res.status(400).json({
         success: false,
         message: "All fields are required",
+      });
+    }
+
+    if (!["student", "instructor"].includes(role)) {
+      return res.status(400).json({
+        success: false,
+        message: "Choose a valid account type",
       });
     }
 
@@ -53,6 +60,7 @@ export const registerUser = async (req, res) => {
       name: name.trim(),
       email: normalizedEmail,
       password,
+      role,
     });
 
     const token = user.generateToken();

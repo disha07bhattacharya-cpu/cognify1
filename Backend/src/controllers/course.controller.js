@@ -120,6 +120,27 @@ export const getAllCourses = async (req, res) => {
   }
 };
 
+export const getInstructorCourses = async (req, res) => {
+  try {
+    const filter = req.user.role === "admin"
+      ? {}
+      : { instructor: req.user._id };
+    const courses = await Course.find(filter)
+      .populate("instructor", "name email")
+      .sort({ createdAt: -1 });
+
+    return res.status(200).json({
+      success: true,
+      totalCourses: courses.length,
+      courses,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch instructor courses",
+    });
+  }
+};
 
 
 
