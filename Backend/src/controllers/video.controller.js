@@ -5,15 +5,73 @@ import mongoose from "mongoose";
 import cloudinary from "../config/cloudinary.js";
 import Video from "../models/videoSchema.js";
 import Course from "../models/courseSchema.js";
+import Enrollment from "../models/enrollmentSchema.js";
+
+// ======================================
+// HELPER: UPLOAD VIDEO TO CLOUDINARY
+// ======================================
+
+const uploadToCloudinary = (buffer) => {
+  return new Promise((resolve, reject) => {
+    const uploadStream = cloudinary.uploader.upload_stream(
+      {
+        resource_type: "video",
+        folder: "e-learning/videos",
+      },
+      (error, uploadedResult) => {
+        if (error) {
+          reject(error);
+        } else {
+          resolve(uploadedResult);
+        }
+      }
+    );
+
+    Readable.from(buffer).pipe(uploadStream);
+  });
+};
+
+// ======================================
+// HELPER: CHECK COURSE OWNERSHIP
+// ======================================
+
+const isCourseInstructor = (course, user) => {
+  return (
+    course.instructor.toString() === user._id.toString() ||
+    user.role === "admin"
+  );
+};
+
+// ======================================
+// HELPER: CHECK PUBLISH STATUS
+// ======================================
+
+const parsePublishStatus = (value) => {
+  if (value === undefined) return undefined;
+
+  if (value === true || value === "true") return true;
+
+  if (value === false || value === "false") return false;
+
+  return null;
+};
 
 // ======================================
 // 1. UPLOAD VIDEO
 // ======================================
 
 export const uploadVideo = async (req, res) => {
+  let uploadedPublicId = null;
+
   try {
     const { courseId } = req.params;
-    const { title, description, order } = req.body;
+
+    const {
+      title,
+      description,
+      order,
+      isPublished,
+    } = req.body;
 
     if (!req.file) {
       return res.status(400).json({
@@ -36,6 +94,24 @@ export const uploadVideo = async (req, res) => {
       });
     }
 
+    const parsedOrder = order === undefined ? 1 : Number(order);
+
+    if (!Number.isInteger(parsedOrder) || parsedOrder < 1) {
+      return res.status(400).json({
+        success: false,
+        message: "Order must be a positive integer",
+      });
+    }
+
+    const publishStatus = parsePublishStatus(isPublished);
+
+    if (publishStatus === null) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid publish status",
+      });
+    }
+
     const course = await Course.findById(courseId);
 
     if (!course) {
@@ -45,30 +121,16 @@ export const uploadVideo = async (req, res) => {
       });
     }
 
-    if (
-      course.instructor.toString() !== req.user._id.toString() &&
-      req.user.role !== "admin"
-    ) {
+    if (!isCourseInstructor(course, req.user)) {
       return res.status(403).json({
         success: false,
         message: "You cannot upload videos to this course",
       });
     }
 
-    const result = await new Promise((resolve, reject) => {
-      const uploadStream = cloudinary.uploader.upload_stream(
-        {
-          resource_type: "video",
-          folder: "e-learning/videos",
-        },
-        (error, uploadedResult) => {
-          if (error) reject(error);
-          else resolve(uploadedResult);
-        }
-      );
+    const result = await uploadToCloudinary(req.file.buffer);
 
-      Readable.from(req.file.buffer).pipe(uploadStream);
-    });
+    uploadedPublicId = result.public_id;
 
     const video = await Video.create({
       title: title.trim(),
@@ -78,7 +140,8 @@ export const uploadVideo = async (req, res) => {
       course: courseId,
       instructor: req.user._id,
       duration: result.duration || 0,
-      order: order ? Number(order) : 1,
+      order: parsedOrder,
+      isPublished: publishStatus ?? false,
     });
 
     return res.status(201).json({
@@ -86,8 +149,18 @@ export const uploadVideo = async (req, res) => {
       message: "Video uploaded successfully",
       video,
     });
-
   } catch (error) {
+    // Clean up uploaded Cloudinary asset if database creation fails.
+    if (uploadedPublicId) {
+      try {
+        await cloudinary.uploader.destroy(uploadedPublicId, {
+          resource_type: "video",
+        });
+      } catch (cleanupError) {
+        console.error("CLOUDINARY CLEANUP ERROR:", cleanupError);
+      }
+    }
+
     console.error("VIDEO UPLOAD ERROR:", error);
 
     return res.status(500).json({
@@ -97,21 +170,14 @@ export const uploadVideo = async (req, res) => {
   }
 };
 
-
 // ======================================
 // 2. GET ALL VIDEOS OF A COURSE
 // ======================================
 
+
 export const getCourseVideos = async (req, res) => {
   try {
     const { courseId } = req.params;
-
-    if (!mongoose.Types.ObjectId.isValid(courseId)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid course ID",
-      });
-    }
 
     const course = await Course.findById(courseId);
 
@@ -122,22 +188,49 @@ export const getCourseVideos = async (req, res) => {
       });
     }
 
-    // Fetch all videos belonging to this course
-    const videos = await Video.find({
+    const isInstructor = isCourseInstructor(course, req.user);
+
+    // Students cannot access unpublished courses.
+    if (!isInstructor && !course.isPublished) {
+      return res.status(404).json({
+        success: false,
+        message: "Course not found",
+      });
+    }
+
+    // Require enrollment only for paid courses.
+    if (!isInstructor && course.price > 0) {
+      const enrollment = await Enrollment.findOne({
+        course: courseId,
+        student: req.user._id,
+      });
+
+      if (!enrollment) {
+        return res.status(403).json({
+          success: false,
+          message: "Please enroll in this paid course first",
+        });
+      }
+    }
+
+    // Students see published videos only.
+    const filter = {
       course: courseId,
-    })
-      .sort({ order: 1 })
-      .select("-publicId");
+    };
+
+    if (!isInstructor) {
+      filter.isPublished = true;
+    }
+
+    const videos = await Video.find(filter)
+      .sort({ order: 1, createdAt: 1 });
 
     return res.status(200).json({
       success: true,
-      message: "Course videos fetched successfully",
-      totalVideos: videos.length,
       videos,
     });
-
   } catch (error) {
-    console.error("GET COURSE VIDEOS ERROR:", error);
+    console.error("Get course videos error:", error);
 
     return res.status(500).json({
       success: false,
@@ -151,6 +244,7 @@ export const getCourseVideos = async (req, res) => {
 // 3. GET SINGLE VIDEO
 // ======================================
 
+
 export const getSingleVideo = async (req, res) => {
   try {
     const { videoId } = req.params;
@@ -162,8 +256,7 @@ export const getSingleVideo = async (req, res) => {
       });
     }
 
-    const video = await Video.findById(videoId)
-      .select("-publicId");
+    const video = await Video.findById(videoId).select("-publicId");
 
     if (!video) {
       return res.status(404).json({
@@ -172,12 +265,49 @@ export const getSingleVideo = async (req, res) => {
       });
     }
 
+    const course = await Course.findById(video.course);
+
+    if (!course) {
+      return res.status(404).json({
+        success: false,
+        message: "Course not found",
+      });
+    }
+
+    const isInstructor = isCourseInstructor(course, req.user);
+
+    // Students can only access published courses and videos.
+    if (!isInstructor) {
+      if (!course.isPublished || !video.isPublished) {
+        return res.status(404).json({
+          success: false,
+          message: "Video not found",
+        });
+      }
+
+      // Free courses do not require enrollment.
+      // Paid courses require an enrollment record.
+      if (Number(course.price) > 0) {
+        const enrollment = await Enrollment.findOne({
+          course: course._id,
+          student: req.user._id,
+          paymentStatus: "paid",
+        });
+
+        if (!enrollment) {
+          return res.status(403).json({
+            success: false,
+            message: "Please enroll in this paid course first",
+          });
+        }
+      }
+    }
+
     return res.status(200).json({
       success: true,
       message: "Video fetched successfully",
       video,
     });
-
   } catch (error) {
     console.error("GET SINGLE VIDEO ERROR:", error);
 
@@ -188,18 +318,23 @@ export const getSingleVideo = async (req, res) => {
   }
 };
 
-
-
 // ======================================
 // 4. UPDATE VIDEO
 // ======================================
 
 export const updateVideo = async (req, res) => {
+  let uploadedPublicId = null;
+
   try {
     const { videoId } = req.params;
-    const { title, description, order } = req.body;
 
-    // Validate video ID
+    const {
+      title,
+      description,
+      order,
+      isPublished,
+    } = req.body;
+
     if (!mongoose.Types.ObjectId.isValid(videoId)) {
       return res.status(400).json({
         success: false,
@@ -207,7 +342,6 @@ export const updateVideo = async (req, res) => {
       });
     }
 
-    // Find video
     const video = await Video.findById(videoId);
 
     if (!video) {
@@ -217,7 +351,6 @@ export const updateVideo = async (req, res) => {
       });
     }
 
-    // Check ownership
     if (
       video.instructor.toString() !== req.user._id.toString() &&
       req.user.role !== "admin"
@@ -228,9 +361,8 @@ export const updateVideo = async (req, res) => {
       });
     }
 
-    // Update text fields
     if (title !== undefined) {
-      if (!title.trim()) {
+      if (typeof title !== "string" || !title.trim()) {
         return res.status(400).json({
           success: false,
           message: "Video title cannot be empty",
@@ -257,47 +389,47 @@ export const updateVideo = async (req, res) => {
       video.order = parsedOrder;
     }
 
-    // Replace video file if a new file is uploaded
+    if (isPublished !== undefined) {
+      const publishStatus = parsePublishStatus(isPublished);
+
+      if (publishStatus === null) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid publish status",
+        });
+      }
+
+      video.isPublished = publishStatus;
+    }
+
+    let oldPublicId = null;
+
     if (req.file) {
-      const result = await new Promise((resolve, reject) => {
-        const uploadStream = cloudinary.uploader.upload_stream(
-          {
-            resource_type: "video",
-            folder: "e-learning/videos",
-          },
-          (error, uploadedResult) => {
-            if (error) reject(error);
-            else resolve(uploadedResult);
-          }
-        );
+      const result = await uploadToCloudinary(req.file.buffer);
 
-        Readable.from(req.file.buffer).pipe(uploadStream);
-      });
+      uploadedPublicId = result.public_id;
 
-      const oldPublicId = video.publicId;
+      oldPublicId = video.publicId;
 
-      // Save new video details
       video.videoUrl = result.secure_url;
       video.publicId = result.public_id;
       video.duration = result.duration || 0;
+    }
 
-      await video.save();
+    await video.save();
 
-      // Delete old Cloudinary video after successful save
-      if (oldPublicId) {
-        try {
-          await cloudinary.uploader.destroy(oldPublicId, {
-            resource_type: "video",
-          });
-        } catch (cloudinaryError) {
-          console.error(
-            "OLD VIDEO DELETE ERROR:",
-            cloudinaryError.message
-          );
-        }
+    // Delete old video only after the database update succeeds.
+    if (oldPublicId) {
+      try {
+        await cloudinary.uploader.destroy(oldPublicId, {
+          resource_type: "video",
+        });
+      } catch (cloudinaryError) {
+        console.error(
+          "OLD VIDEO DELETE ERROR:",
+          cloudinaryError.message
+        );
       }
-    } else {
-      await video.save();
     }
 
     return res.status(200).json({
@@ -305,8 +437,18 @@ export const updateVideo = async (req, res) => {
       message: "Video updated successfully",
       video,
     });
-
   } catch (error) {
+    // Avoid leaving an uploaded asset behind when the update fails.
+    if (uploadedPublicId) {
+      try {
+        await cloudinary.uploader.destroy(uploadedPublicId, {
+          resource_type: "video",
+        });
+      } catch (cleanupError) {
+        console.error("CLOUDINARY CLEANUP ERROR:", cleanupError);
+      }
+    }
+
     console.error("UPDATE VIDEO ERROR:", error);
 
     return res.status(500).json({
@@ -316,7 +458,6 @@ export const updateVideo = async (req, res) => {
   }
 };
 
-
 // ======================================
 // 5. DELETE VIDEO
 // ======================================
@@ -325,7 +466,6 @@ export const deleteVideo = async (req, res) => {
   try {
     const { videoId } = req.params;
 
-    // Validate video ID
     if (!mongoose.Types.ObjectId.isValid(videoId)) {
       return res.status(400).json({
         success: false,
@@ -333,7 +473,6 @@ export const deleteVideo = async (req, res) => {
       });
     }
 
-    // Find video
     const video = await Video.findById(videoId);
 
     if (!video) {
@@ -343,7 +482,6 @@ export const deleteVideo = async (req, res) => {
       });
     }
 
-    // Check ownership
     if (
       video.instructor.toString() !== req.user._id.toString() &&
       req.user.role !== "admin"
@@ -354,21 +492,28 @@ export const deleteVideo = async (req, res) => {
       });
     }
 
-    // Delete video from Cloudinary
-    if (video.publicId) {
-      await cloudinary.uploader.destroy(video.publicId, {
-        resource_type: "video",
-      });
-    }
+    // Delete database record first, then clean up Cloudinary.
+    const publicId = video.publicId;
 
-    // Delete video from MongoDB
     await video.deleteOne();
+
+    if (publicId) {
+      try {
+        await cloudinary.uploader.destroy(publicId, {
+          resource_type: "video",
+        });
+      } catch (cloudinaryError) {
+        console.error(
+          "CLOUDINARY DELETE ERROR:",
+          cloudinaryError.message
+        );
+      }
+    }
 
     return res.status(200).json({
       success: true,
       message: "Video deleted successfully",
     });
-
   } catch (error) {
     console.error("DELETE VIDEO ERROR:", error);
 

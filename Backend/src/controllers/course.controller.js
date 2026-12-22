@@ -1,6 +1,13 @@
 
+import mongoose from "mongoose";
 import Course from "../models/courseSchema.js";
 
+// Helper: safely parse Boolean values
+const parseBoolean = (value) => {
+  if (value === true || value === "true") return true;
+  if (value === false || value === "false") return false;
+  return null;
+};
 
 // 1. CREATE COURSE
 export const createCourse = async (req, res) => {
@@ -14,7 +21,6 @@ export const createCourse = async (req, res) => {
       thumbnail,
     } = req.body;
 
-    // Validate required fields
     if (!title || !description || !category) {
       return res.status(400).json({
         success: false,
@@ -22,12 +28,20 @@ export const createCourse = async (req, res) => {
       });
     }
 
-    // Create course
+    const coursePrice = Number(price ?? 0);
+
+    if (!Number.isFinite(coursePrice) || coursePrice < 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid course price",
+      });
+    }
+
     const course = await Course.create({
       title: title.trim(),
       description: description.trim(),
       category: category.trim(),
-      price: price ?? 0,
+      price: coursePrice,
       level: level || "beginner",
       thumbnail: thumbnail || "",
       instructor: req.user._id,
@@ -38,8 +52,9 @@ export const createCourse = async (req, res) => {
       message: "Course created successfully",
       course,
     });
-
   } catch (error) {
+    console.error("Create course error:", error);
+
     return res.status(500).json({
       success: false,
       message: "Course creation failed",
@@ -48,11 +63,7 @@ export const createCourse = async (req, res) => {
   }
 };
 
-
-
-
-
-// 2. GET ALL COURSES
+// 2. GET ALL PUBLISHED COURSES
 export const getAllCourses = async (req, res) => {
   try {
     const {
@@ -63,12 +74,10 @@ export const getAllCourses = async (req, res) => {
       limit = 10,
     } = req.query;
 
-    // Build filter
     const filter = {
       isPublished: true,
     };
 
-    // Search by title
     if (search) {
       filter.title = {
         $regex: search,
@@ -76,17 +85,14 @@ export const getAllCourses = async (req, res) => {
       };
     }
 
-    // Filter by category
     if (category) {
       filter.category = category;
     }
 
-    // Filter by level
     if (level) {
       filter.level = level;
     }
 
-    // Pagination
     const pageNumber = Math.max(1, Number(page) || 1);
     const limitNumber = Math.min(
       50,
@@ -95,7 +101,6 @@ export const getAllCourses = async (req, res) => {
 
     const skip = (pageNumber - 1) * limitNumber;
 
-    // Fetch courses
     const courses = await Course.find(filter)
       .populate("instructor", "name email")
       .sort({ createdAt: -1 })
@@ -111,8 +116,9 @@ export const getAllCourses = async (req, res) => {
       totalPages: Math.ceil(totalCourses / limitNumber),
       courses,
     });
-
   } catch (error) {
+    console.error("Get all courses error:", error);
+
     return res.status(500).json({
       success: false,
       message: "Failed to fetch courses",
@@ -120,11 +126,14 @@ export const getAllCourses = async (req, res) => {
   }
 };
 
+// 3. GET INSTRUCTOR COURSES
 export const getInstructorCourses = async (req, res) => {
   try {
-    const filter = req.user.role === "admin"
-      ? {}
-      : { instructor: req.user._id };
+    const filter =
+      req.user.role === "admin"
+        ? {}
+        : { instructor: req.user._id };
+
     const courses = await Course.find(filter)
       .populate("instructor", "name email")
       .sort({ createdAt: -1 });
@@ -135,6 +144,8 @@ export const getInstructorCourses = async (req, res) => {
       courses,
     });
   } catch (error) {
+    console.error("Get instructor courses error:", error);
+
     return res.status(500).json({
       success: false,
       message: "Failed to fetch instructor courses",
@@ -142,14 +153,18 @@ export const getInstructorCourses = async (req, res) => {
   }
 };
 
-
-
-// 3. GET SINGLE COURSE
+// 4. GET SINGLE COURSE
 export const getSingleCourse = async (req, res) => {
   try {
     const { id } = req.params;
 
-    // Find course by ID
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid course ID",
+      });
+    }
+
     const course = await Course.findById(id)
       .populate("instructor", "name email");
 
@@ -160,11 +175,11 @@ export const getSingleCourse = async (req, res) => {
       });
     }
 
-    // Only published courses are publicly accessible.
-    // Instructors can also view their own unpublished courses.
+    const instructorId = course.instructor?._id || course.instructor;
+
     const isOwner =
       req.user &&
-      course.instructor._id.toString() === req.user._id.toString();
+      instructorId.toString() === req.user._id.toString();
 
     const isAdmin = req.user?.role === "admin";
 
@@ -180,14 +195,8 @@ export const getSingleCourse = async (req, res) => {
       message: "Course fetched successfully",
       course,
     });
-
   } catch (error) {
-    if (error.name === "CastError") {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid course ID",
-      });
-    }
+    console.error("Get single course error:", error);
 
     return res.status(500).json({
       success: false,
@@ -196,26 +205,11 @@ export const getSingleCourse = async (req, res) => {
   }
 };
 
-
-
-import mongoose from "mongoose";
-
-// 4. UPDATE COURSE
+// 5. UPDATE COURSE
 export const updateCourse = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const {
-      title,
-      description,
-      thumbnail,
-      category,
-      price,
-      level,
-      isPublished,
-    } = req.body;
-
-    // Validate course ID
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -223,7 +217,6 @@ export const updateCourse = async (req, res) => {
       });
     }
 
-    // Find course
     const course = await Course.findById(id);
 
     if (!course) {
@@ -244,24 +237,75 @@ export const updateCourse = async (req, res) => {
       });
     }
 
-    // Update allowed fields
-    if (title !== undefined) course.title = title;
-    if (description !== undefined) course.description = description;
-    if (thumbnail !== undefined) course.thumbnail = thumbnail;
-    if (category !== undefined) course.category = category;
-    if (price !== undefined) course.price = price;
-    if (level !== undefined) course.level = level;
-    if (isPublished !== undefined) course.isPublished = isPublished;
+    const {
+      title,
+      description,
+      thumbnail,
+      category,
+      price,
+      level,
+      isPublished,
+    } = req.body;
+
+    if (title !== undefined) {
+      course.title = title.trim();
+    }
+
+    if (description !== undefined) {
+      course.description = description.trim();
+    }
+
+    if (thumbnail !== undefined) {
+      course.thumbnail = thumbnail;
+    }
+
+    if (category !== undefined) {
+      course.category = category.trim();
+    }
+
+    if (price !== undefined) {
+      const coursePrice = Number(price);
+
+      if (!Number.isFinite(coursePrice) || coursePrice < 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid course price",
+        });
+      }
+
+      course.price = coursePrice;
+    }
+
+    if (level !== undefined) {
+      course.level = level;
+    }
+
+    // Explicit publish/unpublish handling
+    if (isPublished !== undefined) {
+      const publishStatus = parseBoolean(isPublished);
+
+      if (publishStatus === null) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid publish status. Use true or false.",
+        });
+      }
+
+      course.isPublished = publishStatus;
+    }
 
     await course.save();
 
     return res.status(200).json({
       success: true,
-      message: "Course updated successfully",
+      message: course.isPublished
+        ? "Course published successfully"
+        : "Course unpublished successfully",
       course,
     });
-
   } catch (error) {
+    console.error("Update course error:", error);
+
     if (error.name === "ValidationError") {
       return res.status(400).json({
         success: false,
@@ -276,15 +320,11 @@ export const updateCourse = async (req, res) => {
   }
 };
 
-
-
-
-// 5. DELETE COURSE
+// 6. DELETE COURSE
 export const deleteCourse = async (req, res) => {
   try {
     const { id } = req.params;
 
-    // Validate course ID
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -292,7 +332,6 @@ export const deleteCourse = async (req, res) => {
       });
     }
 
-    // Find course
     const course = await Course.findById(id);
 
     if (!course) {
@@ -302,7 +341,6 @@ export const deleteCourse = async (req, res) => {
       });
     }
 
-    // Check ownership
     if (
       course.instructor.toString() !== req.user._id.toString() &&
       req.user.role !== "admin"
@@ -313,20 +351,18 @@ export const deleteCourse = async (req, res) => {
       });
     }
 
-    // Delete course
     await Course.findByIdAndDelete(id);
 
     return res.status(200).json({
       success: true,
       message: "Course deleted successfully",
     });
-
   } catch (error) {
+    console.error("Delete course error:", error);
+
     return res.status(500).json({
       success: false,
       message: "Course deletion failed",
     });
   }
 };
-
-
