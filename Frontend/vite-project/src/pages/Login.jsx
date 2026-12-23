@@ -1,15 +1,23 @@
-
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../services/api";
 import AuthLayout from "../components/AuthLayout";
-import { Mail, Lock, LogIn, Loader2, ArrowRight } from "lucide-react";
+import {
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  Loader2,
+  ArrowRight,
+  AlertCircle,
+} from "lucide-react";
 
 export default function Login({ onLogin }) {
   const navigate = useNavigate();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -38,104 +46,128 @@ export default function Login({ onLogin }) {
       title="Welcome back"
       subtitle="Log in to continue learning with Cognify."
     >
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <div className="mx-auto w-full max-w-sm">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-7">
+          <form onSubmit={handleSubmit} className="space-y-5">
+            {/* Error Banner */}
+            {error && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50/90 px-3.5 py-3 text-sm text-red-700"
+              >
+                <AlertCircle size={17} className="mt-0.5 shrink-0 text-red-500" />
+                <span>{error}</span>
+              </div>
+            )}
 
-        {/* Email */}
-        <div>
-          <label className="mb-2 block text-sm font-semibold text-gray-700">
-            Email address
-          </label>
+            {/* Email */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="email"
+                className="block text-sm font-medium text-slate-700"
+              >
+                Email address
+              </label>
 
-          <div className="relative">
-            <Mail
-              size={19}
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
-            />
+              <div className="group relative">
+                <Mail
+                  size={17}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 transition-colors group-focus-within:text-purple-600"
+                />
 
-            <input
-              type="email"
-              placeholder="you@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="email"
-              required
-              className="w-full rounded-xl border border-gray-200 bg-white py-3.5 pl-12 pr-4 text-sm text-gray-800 outline-none transition placeholder:text-gray-400 focus:border-purple-500 focus:ring-4 focus:ring-purple-100"
-            />
-          </div>
-        </div>
+                <input
+                  id="email"
+                  type="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
+                  required
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 py-2.5 pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all focus:border-purple-500 focus:bg-white focus:ring-4 focus:ring-purple-500/10"
+                />
+              </div>
+            </div>
 
-        {/* Password */}
-        <div>
-          <label className="mb-2 block text-sm font-semibold text-gray-700">
-            Password
-          </label>
+            {/* Password */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="password"
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  Password
+                </label>
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-semibold text-purple-700 transition-colors hover:text-purple-900 hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
 
-          <div className="relative">
-            <Lock
-              size={19}
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
-            />
+              <div className="group relative">
+                <Lock
+                  size={17}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 transition-colors group-focus-within:text-purple-600"
+                />
 
-            <input
-              type="password"
-              placeholder="Enter your password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-              className="w-full rounded-xl border border-gray-200 bg-white py-3.5 pl-12 pr-4 text-sm text-gray-800 outline-none transition placeholder:text-gray-400 focus:border-purple-500 focus:ring-4 focus:ring-purple-100"
-            />
-          </div>
+                <input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 py-2.5 pl-10 pr-10 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all focus:border-purple-500 focus:bg-white focus:ring-4 focus:ring-purple-500/10"
+                />
 
-          <div className="mt-3 text-right">
-            <Link
-              to="/forgot-password"
-              className="text-sm font-semibold text-purple-700 transition hover:text-purple-900"
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition-colors hover:text-slate-600 focus:outline-none focus:ring-2 focus:ring-purple-500/30"
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            {/* Submit Button */}
+            <button
+              type="submit"
+              disabled={loading}
+              className="group relative flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-700 to-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-purple-700/20 transition-all hover:from-purple-800 hover:to-indigo-700 hover:shadow-md hover:shadow-purple-700/25 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-65"
             >
-              Forgot password?
-            </Link>
-          </div>
+              {loading ? (
+                <>
+                  <Loader2 size={17} className="animate-spin" />
+                  <span>Logging in...</span>
+                </>
+              ) : (
+                <>
+                  <span>Log in</span>
+                  <ArrowRight
+                    size={16}
+                    className="transition-transform group-hover:translate-x-0.5"
+                  />
+                </>
+              )}
+            </button>
+          </form>
         </div>
 
-        {/* Error */}
-        {error && (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
-            {error}
-          </div>
-        )}
-
-        {/* Submit */}
-        <button
-          type="submit"
-          disabled={loading}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-purple-700 px-5 py-3.5 text-sm font-bold text-white shadow-md shadow-purple-200 transition hover:bg-purple-800 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {loading ? (
-            <>
-              <Loader2 size={19} className="animate-spin" />
-              Logging in...
-            </>
-          ) : (
-            <>
-              <LogIn size={19} />
-              Login
-              <ArrowRight size={17} />
-            </>
-          )}
-        </button>
-
-      </form>
-
-      {/* Register Link */}
-      <p className="mt-7 text-center text-sm text-gray-500">
-        Don't have an account?{" "}
-        <Link
-          to="/register"
-          className="font-bold text-purple-700 transition hover:text-purple-900"
-        >
-          Register
-        </Link>
-      </p>
+        {/* Divider + Register Link */}
+        <p className="mt-6 text-center text-sm text-slate-500">
+          Don&apos;t have an account?{" "}
+          <Link
+            to="/register"
+            className="font-semibold text-purple-700 transition-colors hover:text-purple-900 hover:underline"
+          >
+            Create an account
+          </Link>
+        </p>
+      </div>
     </AuthLayout>
   );
 }

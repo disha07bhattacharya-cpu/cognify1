@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
+
 import {
   BookOpen,
   GraduationCap,
@@ -9,80 +10,74 @@ import {
   Plus,
   PlayCircle,
   ChartNoAxesCombined,
-  Clock,
-  ArrowRight,
-  Search,
   User,
   Mail,
-  ShieldCheck,
-  LockKeyhole,
   LogOut,
   Loader2,
   Settings,
   AlertCircle,
   StickyNote,
   Video,
+  LockKeyhole,
+  ArrowRight,
+  ShieldCheck,
+  Menu,
   X,
-  RefreshCw,
+  CheckCircle,
 } from "lucide-react";
 
 import {
   authAPI,
-  courseAPI,
-  videoAPI,
-  progressAPI,
   enrollmentAPI,
+  progressAPI,
   studentDashboardAPI,
+  videoAPI,
 } from "../services/api";
 
 export default function Dashboard({ user, onLogout, onLogin }) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
 
   const [profile, setProfile] = useState(user || null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!user);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [error, setError] = useState("");
 
-  const [freeVideos, setFreeVideos] = useState([]);
-  const [videosLoading, setVideosLoading] = useState(false);
-  const [videosError, setVideosError] = useState("");
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState("");
 
-  const [selectedVideo, setSelectedVideo] = useState(null);
-
-  // Video progress
-  const [courseProgress, setCourseProgress] = useState(null);
-  const [completedVideoIds, setCompletedVideoIds] = useState([]);
-  const [progressSaving, setProgressSaving] = useState(false);
-  const [progressMessage, setProgressMessage] = useState("");
-
-  // Student statistics
   const [studentStats, setStudentStats] = useState({
     enrolledCourses: 0,
     completedCourses: 0,
-    quizzesAttempted: null,
-    learningHours: null,
+    quizzesAttempted: 0,
   });
 
-  const [statsLoading, setStatsLoading] = useState(true);
-  const [statsError, setStatsError] = useState("");
+  const [courseProgress, setCourseProgress] = useState([]);
 
   const displayUser = profile || user;
   const userRole = String(displayUser?.role || "").toLowerCase();
   const isInstructor = ["instructor", "admin"].includes(userRole);
 
-  const sidebarLink =
-    "flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium text-gray-500 transition hover:bg-purple-50 hover:text-purple-700";
+  const navItemClass = (to) => {
+    const active = pathname === to;
+    return `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+      active
+        ? "bg-purple-50 font-semibold text-purple-700 shadow-xs"
+        : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900"
+    }`;
+  };
 
-  // ======================================
-  // LOAD USER PROFILE
-  // ======================================
+  // =====================================
+  // LOAD PROFILE
+  // =====================================
 
   useEffect(() => {
     let active = true;
 
-    const getProfile = async () => {
+    async function loadProfile() {
       try {
-        setLoading(true);
+        if (!user) setLoading(true);
         setError("");
 
         const result = await authAPI.getProfile();
@@ -94,8 +89,6 @@ export default function Dashboard({ user, onLogout, onLogin }) {
         onLogin?.(userData);
       } catch (err) {
         if (!active) return;
-
-        console.error("Dashboard profile error:", err);
 
         const authErrors = [
           "Please login first",
@@ -113,352 +106,139 @@ export default function Dashboard({ user, onLogout, onLogin }) {
       } finally {
         if (active) setLoading(false);
       }
-    };
+    }
 
-    getProfile();
+    loadProfile();
 
     return () => {
       active = false;
     };
-  }, [navigate, onLogin, onLogout]);
+  }, [navigate, onLogin, onLogout, user]);
 
-  // ======================================
-  // LOAD REAL STUDENT STATISTICS
-  // ======================================
+  // =====================================
+  // LOAD STUDENT STATISTICS AND PROGRESS
+  // =====================================
 
   useEffect(() => {
-    if (!displayUser || isInstructor) {
-      setStatsLoading(false);
-      return;
-    }
+    if (!displayUser || isInstructor) return;
 
     let active = true;
 
-    const loadStudentStats = async () => {
+    async function loadStatistics() {
       try {
         setStatsLoading(true);
         setStatsError("");
 
-        // Fetch enrollments and dashboard statistics
-        const [enrollmentResponse, dashboardResponse] =
-          await Promise.all([
-            enrollmentAPI.getMyCourses(),
-            studentDashboardAPI.getStats(),
-          ]);
+        const [enrollmentResponse, dashboardResponse] = await Promise.all([
+          enrollmentAPI.getMyCourses(),
+          studentDashboardAPI.getStats(),
+        ]);
 
-        const enrollments = Array.isArray(
-          enrollmentResponse.enrollments
-        )
+        const enrollments = Array.isArray(enrollmentResponse.enrollments)
           ? enrollmentResponse.enrollments
           : [];
 
         const validEnrollments = enrollments.filter(
-          (enrollment) => enrollment.course?._id
+          (item) => item.course?._id
         );
 
-        // Fetch progress for enrolled courses
         const progressResults = await Promise.all(
-          validEnrollments.map(async (enrollment) => {
+          validEnrollments.map(async (item) => {
+            const course = item.course;
+            const courseId = course._id;
+
             try {
-              const result = await progressAPI.getCourseProgress(
-                enrollment.course._id
+              const [progressResponse, videoResponse] = await Promise.all([
+                progressAPI.getCourseProgress(courseId),
+                videoAPI.getByCourse(courseId),
+              ]);
+
+              const progress = progressResponse.progress;
+
+              const publishedVideos = (videoResponse.videos || []).filter(
+                (video) =>
+                  video.isPublished === true ||
+                  video.isPublished === "true"
               );
 
-              return result.progress || null;
+              const totalVideos =
+                Number(progress?.totalVideos) || publishedVideos.length;
+
+              const completedCount = Number(
+                progress?.completedCount ??
+                  progress?.completedVideos?.length ??
+                  0
+              );
+
+              const percentage = totalVideos
+                ? Math.min(
+                    100,
+                    Math.round((completedCount / totalVideos) * 100)
+                  )
+                : 0;
+
+              return {
+                courseId,
+                title: course.title || "Untitled Course",
+                totalVideos,
+                completedCount,
+                percentage,
+                isCompleted:
+                  totalVideos > 0 &&
+                  (progress?.isCompleted === true || percentage >= 100),
+              };
             } catch (err) {
               console.error(
-                `Progress error for ${enrollment.course.title}:`,
+                `Unable to load progress for ${course.title}:`,
                 err
               );
 
-              return null;
+              return {
+                courseId,
+                title: course.title || "Untitled Course",
+                totalVideos: 0,
+                completedCount: 0,
+                percentage: 0,
+                isCompleted: false,
+              };
             }
           })
         );
 
         const completedCourses = progressResults.filter(
-          (progress) =>
-            progress &&
-            (
-              progress.isCompleted === true ||
-              Number(progress.percentage) >= 100
-            )
+          (item) => item.isCompleted
         ).length;
 
         const dashboard = dashboardResponse.dashboard || {};
 
         if (!active) return;
 
+        setCourseProgress(progressResults);
+
         setStudentStats({
           enrolledCourses: validEnrollments.length,
           completedCourses,
-          quizzesAttempted: Number(
-            dashboard.quizzesAttempted || 0
-          ),
-          learningHours: null,
+          quizzesAttempted: Number(dashboard.quizzesAttempted || 0),
         });
       } catch (err) {
-        console.error("Student statistics error:", err);
-
         if (active) {
-          setStatsError(
-            err.message || "Unable to load learning statistics."
-          );
+          setStatsError(err.message || "Unable to load statistics.");
         }
       } finally {
         if (active) setStatsLoading(false);
       }
-    };
+    }
 
-    loadStudentStats();
+    loadStatistics();
 
     return () => {
       active = false;
     };
   }, [displayUser?._id, displayUser?.id, isInstructor]);
 
-  // ======================================
-  // LOAD FREE COURSE VIDEOS
-  // ======================================
-
-  useEffect(() => {
-    let active = true;
-
-    const loadFreeCourseVideos = async () => {
-      if (!displayUser || isInstructor) {
-        setFreeVideos([]);
-        setVideosLoading(false);
-        return;
-      }
-
-      try {
-        setVideosLoading(true);
-        setVideosError("");
-        setFreeVideos([]);
-
-        const courseResponse = await courseAPI.getAll();
-
-        const courses = Array.isArray(courseResponse.courses)
-          ? courseResponse.courses
-          : [];
-
-        const freeCourses = courses.filter(
-          (course) =>
-            course.isPublished === true &&
-            Number(course.price) === 0
-        );
-
-        const videoResponses = await Promise.all(
-          freeCourses.map(async (course) => {
-            try {
-              const response = await videoAPI.getByCourse(course._id);
-
-              const courseVideos = Array.isArray(response.videos)
-                ? response.videos
-                : [];
-
-              return courseVideos
-                .filter(
-                  (video) =>
-                    video.isPublished === true ||
-                    video.isPublished === "true"
-                )
-                .map((video) => ({
-                  ...video,
-                  courseTitle: course.title,
-                  courseId: course._id,
-                }));
-            } catch (err) {
-              console.error(
-                `Unable to fetch videos for ${course.title}:`,
-                err
-              );
-
-              return [];
-            }
-          })
-        );
-
-        if (active) {
-          setFreeVideos(videoResponses.flat());
-        }
-      } catch (err) {
-        console.error("FREE VIDEO FETCH ERROR:", err);
-
-        if (active) {
-          setVideosError(
-            err.message || "Unable to load free course videos."
-          );
-        }
-      } finally {
-        if (active) {
-          setVideosLoading(false);
-        }
-      }
-    };
-
-    loadFreeCourseVideos();
-
-    return () => {
-      active = false;
-    };
-  }, [displayUser?._id, displayUser?.id, userRole, isInstructor]);
-
-  // ======================================
-  // LOAD SAVED COURSE PROGRESS
-  // ======================================
-
-  useEffect(() => {
-    if (!selectedVideo?.courseId) {
-      setCourseProgress(null);
-      setCompletedVideoIds([]);
-      setProgressMessage("");
-      return;
-    }
-
-    let active = true;
-
-    const fetchProgress = async () => {
-      try {
-        setCourseProgress(null);
-        setCompletedVideoIds([]);
-        setProgressMessage("");
-
-        const result = await progressAPI.getCourseProgress(
-          selectedVideo.courseId
-        );
-
-        if (!active) return;
-
-        const progress = result.progress || null;
-
-        setCourseProgress(progress);
-
-        const completedIds = (
-          progress?.completedVideos || []
-        )
-          .map((video) =>
-            typeof video === "string" ? video : video?._id
-          )
-          .filter(Boolean);
-
-        setCompletedVideoIds(completedIds);
-      } catch (err) {
-        console.error("Failed to load course progress:", err);
-      }
-    };
-
-    fetchProgress();
-
-    return () => {
-      active = false;
-    };
-  }, [selectedVideo?.courseId]);
-
-  // ======================================
-  // MARK VIDEO AS COMPLETED
-  // ======================================
-
-  const handleVideoCompleted = async (video) => {
-    if (!video?._id || !video?.courseId || progressSaving) {
-      return;
-    }
-
-    if (completedVideoIds.includes(video._id)) {
-      setProgressMessage("This lesson is already completed.");
-      return;
-    }
-
-    try {
-      setProgressSaving(true);
-      setProgressMessage("");
-
-      const result = await progressAPI.markVideoCompleted(
-        video.courseId,
-        video._id
-      );
-
-      if (result.progress) {
-        setCourseProgress(result.progress);
-
-        const completedIds = (
-          result.progress.completedVideos || []
-        )
-          .map((id) =>
-            typeof id === "string" ? id : id?._id
-          )
-          .filter(Boolean);
-
-        setCompletedVideoIds(completedIds);
-      } else {
-        setCompletedVideoIds((previous) => [
-          ...previous,
-          video._id,
-        ]);
-      }
-
-      setProgressMessage(
-        result.message || "Lesson completed successfully!"
-      );
-
-      // Refresh actual course completion count
-      if (result.progress?.isCompleted) {
-        const enrollmentResponse =
-          await enrollmentAPI.getMyCourses();
-
-        const enrollments = Array.isArray(
-          enrollmentResponse.enrollments
-        )
-          ? enrollmentResponse.enrollments
-          : [];
-
-        const validEnrollments = enrollments.filter(
-          (enrollment) => enrollment.course?._id
-        );
-
-        const progressResults = await Promise.all(
-          validEnrollments.map(async (enrollment) => {
-            try {
-              const response =
-                await progressAPI.getCourseProgress(
-                  enrollment.course._id
-                );
-
-              return response.progress || null;
-            } catch {
-              return null;
-            }
-          })
-        );
-
-        const completedCourses = progressResults.filter(
-          (progress) =>
-            progress &&
-            (
-              progress.isCompleted === true ||
-              Number(progress.percentage) >= 100
-            )
-        ).length;
-
-        setStudentStats((previous) => ({
-          ...previous,
-          completedCourses,
-        }));
-      }
-    } catch (err) {
-      console.error("Video completion error:", err);
-
-      setProgressMessage(
-        err.message || "Unable to save lesson progress."
-      );
-    } finally {
-      setProgressSaving(false);
-    }
-  };
-
-  // ======================================
+  // =====================================
   // LOGOUT
-  // ======================================
+  // =====================================
 
   const handleLogout = async () => {
     if (loggingOut) return;
@@ -477,762 +257,506 @@ export default function Dashboard({ user, onLogout, onLogin }) {
     }
   };
 
-  // ======================================
-  // STATISTICS DISPLAY
-  // ======================================
-
   const stats = isInstructor
     ? [
         { label: "My Courses", value: "—", icon: BookOpen },
         { label: "Total Students", value: "—", icon: Users },
-        { label: "Total Lessons", value: "—", icon: PlayCircle },
-        { label: "Quizzes", value: "—", icon: ClipboardList },
+        { label: "Total Lessons", value: "—", icon: Video },
+        { label: "Total Quizzes", value: "—", icon: ClipboardList },
       ]
     : [
         {
           label: "Enrolled Courses",
-          value: statsLoading
-            ? "..."
-            : String(studentStats.enrolledCourses).padStart(2, "0"),
+          value: studentStats.enrolledCourses,
           icon: BookOpen,
         },
         {
           label: "Completed Courses",
-          value: statsLoading
-            ? "..."
-            : String(studentStats.completedCourses).padStart(2, "0"),
+          value: studentStats.completedCourses,
           icon: GraduationCap,
         },
         {
           label: "Quizzes Attempted",
-          value: statsLoading
-            ? "..."
-            : studentStats.quizzesAttempted === null
-              ? "Not tracked"
-              : String(studentStats.quizzesAttempted),
+          value: studentStats.quizzesAttempted,
           icon: ClipboardList,
         },
-        {
-          label: "Learning Hours",
-          value: statsLoading
-            ? "..."
-            : studentStats.learningHours === null
-              ? "Not tracked"
-              : `${studentStats.learningHours}h`,
-          icon: Clock,
-        },
       ];
-
-  // ======================================
-  // VIDEO DURATION
-  // ======================================
-
-  const formatDuration = (seconds) => {
-    if (!seconds) return "Video lesson";
-
-    const totalSeconds = Math.floor(seconds);
-    const minutes = Math.floor(totalSeconds / 60);
-    const remainingSeconds = totalSeconds % 60;
-
-    return `${minutes}:${String(remainingSeconds).padStart(2, "0")}`;
-  };
-
-  // ======================================
-  // LOADING SCREEN
-  // ======================================
 
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#f6f7fb]">
         <div className="text-center">
-          <Loader2
-            className="mx-auto animate-spin text-purple-700"
-            size={38}
-          />
-
-          <p className="mt-3 text-sm text-gray-500">
-            Loading your dashboard...
+          <Loader2 size={36} className="mx-auto animate-spin text-purple-700" />
+          <p className="mt-3 text-sm font-medium text-slate-500">
+            Loading dashboard...
           </p>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-[#f6f7fb] md:flex">
+  const brandTarget = isInstructor ? "/instructor-dashboard" : "/dashboard";
 
-      {/* SIDEBAR */}
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between p-5">
+      <div>
+        <div className="mb-8 flex items-center justify-between px-2">
+          <Link to={brandTarget} className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-purple-700 to-indigo-600 text-white shadow-sm">
+              <GraduationCap size={22} />
+            </div>
+            <span className="text-xl font-extrabold tracking-tight text-slate-900">
+              Cognify
+            </span>
+          </Link>
 
-      <aside className="flex w-full flex-col bg-white p-5 shadow-sm md:fixed md:inset-y-0 md:left-0 md:w-64 md:overflow-y-auto md:border-r md:border-gray-100 md:shadow-none">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 md:hidden"
+          >
+            <X size={20} />
+          </button>
+        </div>
 
-        <Link
-          to="/dashboard"
-          className="mb-10 flex items-center gap-3 px-3 pt-2"
-        >
-          <div className="rounded-xl bg-purple-100 p-2 text-purple-700">
-            <GraduationCap size={27} />
-          </div>
-
-          <span className="text-2xl font-extrabold tracking-tight text-gray-900">
-            Cognify
-          </span>
-        </Link>
-
-        <p className="mb-3 px-4 text-xs font-bold tracking-widest text-gray-400">
-          MENU
+        <p className="mb-2.5 px-3.5 text-[11px] font-bold tracking-widest text-slate-400">
+          MAIN MENU
         </p>
 
-        <nav className="flex flex-col gap-2">
-
-          <Link
-            className={`${sidebarLink} bg-purple-50 font-semibold text-purple-700`}
-            to="/dashboard"
-          >
-            <ChartNoAxesCombined size={19} />
-            Dashboard
-          </Link>
-
-          {isInstructor && (
-            <Link to="/instructor-dashboard" className={sidebarLink}>
-              <GraduationCap size={19} />
-              Instructor Dashboard
-            </Link>
-          )}
-
-          <Link className={sidebarLink} to="/courses">
-            <BookOpen size={19} />
-            Explore Courses
-          </Link>
-
-          <Link to="/videos" className={sidebarLink}>
-            <Video size={19} />
-            Video Library
-          </Link>
-
+        <nav className="flex flex-col gap-1">
           {isInstructor ? (
             <>
-              <Link className={sidebarLink} to="/create-course">
-                <Plus size={19} />
+              <Link
+                to="/instructor-dashboard"
+                className={navItemClass("/instructor-dashboard")}
+              >
+                <GraduationCap size={18} />
+                Instructor Dashboard
+              </Link>
+              <Link
+                to="/create-course"
+                className={navItemClass("/create-course")}
+              >
+                <Plus size={18} />
                 Create Course
               </Link>
-
-              <Link className={sidebarLink} to="/my-courses">
-                <GraduationCap size={19} />
+              <Link to="/my-courses" className={navItemClass("/my-courses")}>
+                <BookOpen size={18} />
                 My Courses
               </Link>
-
-              <Link className={sidebarLink} to="/quizzes">
-                <ClipboardList size={19} />
+              <Link to="/videos" className={navItemClass("/videos")}>
+                <Video size={18} />
+                Manage Videos
+              </Link>
+              <Link to="/quizzes" className={navItemClass("/quizzes")}>
+                <ClipboardList size={18} />
                 Manage Quizzes
               </Link>
-
-              <Link className={sidebarLink} to="/notes">
-                <StickyNote size={19} />
+              <Link to="/notes" className={navItemClass("/notes")}>
+                <StickyNote size={18} />
                 Notes
               </Link>
             </>
           ) : (
             <>
-              <Link className={sidebarLink} to="/my-learning">
-                <PlayCircle size={19} />
-                My Learning
+              <Link to="/dashboard" className={navItemClass("/dashboard")}>
+                <ChartNoAxesCombined size={18} />
+                Dashboard
               </Link>
-
-              <Link className={sidebarLink} to="/quizzes">
-                <ClipboardList size={19} />
+              <Link to="/courses" className={navItemClass("/courses")}>
+                <BookOpen size={18} />
+                Explore Courses
+              </Link>
+              <Link to="/my-courses" className={navItemClass("/my-courses")}>
+                <PlayCircle size={18} />
+                My Courses
+              </Link>
+              <Link to="/videos" className={navItemClass("/videos")}>
+                <Video size={18} />
+                Video Library
+              </Link>
+              <Link to="/quizzes" className={navItemClass("/quizzes")}>
+                <ClipboardList size={18} />
                 Quizzes
               </Link>
-
-              <Link className={sidebarLink} to="/notes">
-                <StickyNote size={19} />
+              <Link to="/notes" className={navItemClass("/notes")}>
+                <StickyNote size={18} />
                 My Notes
               </Link>
             </>
           )}
         </nav>
 
-        {/* ACCOUNT */}
-
-        <div className="mt-8 border-t border-gray-100 pt-6">
-          <p className="mb-3 px-4 text-xs font-bold tracking-widest text-gray-400">
+        <div className="mt-7 border-t border-slate-100 pt-5">
+          <p className="mb-2.5 px-3.5 text-[11px] font-bold tracking-widest text-slate-400">
             ACCOUNT
           </p>
 
-          <nav className="flex flex-col gap-2">
-            <Link className={sidebarLink} to="/profile">
-              <User size={19} />
+          <nav className="flex flex-col gap-1">
+            <Link to="/profile" className={navItemClass("/profile")}>
+              <User size={18} />
               My Profile
             </Link>
-
-            <Link className={sidebarLink} to="/update-account">
-              <Settings size={19} />
+            <Link
+              to="/update-account"
+              className={navItemClass("/update-account")}
+            >
+              <Settings size={18} />
               Update Account
             </Link>
-
-            <Link className={sidebarLink} to="/update-password">
-              <LockKeyhole size={19} />
+            <Link
+              to="/update-password"
+              className={navItemClass("/update-password")}
+            >
+              <LockKeyhole size={18} />
               Change Password
             </Link>
           </nav>
+        </div>
+      </div>
 
-          <div className="mt-5 flex items-center gap-3 rounded-xl border border-gray-100 p-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-purple-100 font-bold text-purple-700">
-              {displayUser?.name?.charAt(0)?.toUpperCase() || "U"}
-            </div>
-
-            <div className="min-w-0 flex-1">
-              <strong className="block truncate text-sm text-gray-800">
-                {displayUser?.name || "User"}
-              </strong>
-
-              <small className="capitalize text-gray-400">
-                {displayUser?.role || "Student"}
-              </small>
-            </div>
+      <div className="mt-6 space-y-3 border-t border-slate-100 pt-4">
+        <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-purple-100 font-bold text-purple-700">
+            {displayUser?.name?.charAt(0)?.toUpperCase() || "U"}
           </div>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            disabled={loggingOut}
-            className="mt-4 flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-red-50 px-4 py-3 text-sm font-bold text-red-600 transition hover:bg-red-100 disabled:opacity-60"
-          >
-            {loggingOut ? (
-              <Loader2 size={18} className="animate-spin" />
-            ) : (
-              <LogOut size={18} />
-            )}
-
-            {loggingOut ? "Logging out..." : "Logout"}
-          </button>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-bold text-slate-800">
+              {displayUser?.name || "User"}
+            </p>
+            <p className="text-xs capitalize text-slate-500">
+              {userRole || "student"}
+            </p>
+          </div>
         </div>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          disabled={loggingOut}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-100 disabled:opacity-60"
+        >
+          {loggingOut ? (
+            <Loader2 size={17} className="animate-spin" />
+          ) : (
+            <LogOut size={17} />
+          )}
+          {loggingOut ? "Logging out..." : "Logout"}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#f6f7fb] md:flex">
+      {/* DESKTOP SIDEBAR */}
+
+      <aside className="hidden border-r border-slate-200/70 bg-white md:fixed md:inset-y-0 md:left-0 md:block md:w-64 md:overflow-y-auto">
+        {sidebarContent}
       </aside>
+
+      {/* MOBILE MENU */}
+
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 flex md:hidden">
+          <div
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] overflow-y-auto bg-white shadow-xl">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
 
       {/* MAIN CONTENT */}
 
       <main className="min-w-0 flex-1 p-5 sm:p-8 md:ml-64">
+        <div className="mx-auto max-w-7xl">
+          <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Open navigation"
+                className="rounded-xl border border-slate-200 bg-white p-2.5 text-slate-700 shadow-xs md:hidden"
+              >
+                <Menu size={20} />
+              </button>
 
-        {/* HEADER */}
-
-        <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-extrabold text-gray-900 sm:text-3xl">
-              Dashboard
-            </h1>
-
-            <p className="mt-1 text-sm text-gray-500">
-              Welcome back, {displayUser?.name || "Learner"} 👋
-            </p>
-          </div>
-
-          <Link
-            to="/courses"
-            className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-semibold text-gray-700 transition hover:border-purple-300 hover:text-purple-700"
-          >
-            <Search size={18} />
-            Explore
-          </Link>
-        </header>
-
-        {error && (
-          <div className="mb-6 flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-            <AlertCircle size={19} />
-            {error}
-          </div>
-        )}
-
-        {/* ACCOUNT OVERVIEW */}
-
-        <section className="mb-8 rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
-          <div className="mb-5 flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-bold text-gray-900">
-                Account Overview
-              </h2>
-
-              <p className="mt-1 text-sm text-gray-500">
-                Your registered account information.
-              </p>
-            </div>
-
-            <ShieldCheck className="text-purple-700" size={27} />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="flex items-center gap-3 rounded-xl bg-gray-50 p-4">
-              <User className="text-purple-700" size={20} />
-
-              <div className="min-w-0">
-                <p className="text-xs text-gray-400">Full Name</p>
-
-                <p className="truncate text-sm font-semibold text-gray-800">
-                  {displayUser?.name || "Not available"}
+              <div>
+                <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+                  {isInstructor ? "Instructor Dashboard" : "Dashboard"}
+                </h1>
+                <p className="mt-1 text-sm text-slate-500">
+                  Welcome back, {displayUser?.name || "User"}!
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 rounded-xl bg-gray-50 p-4">
-              <Mail className="text-purple-700" size={20} />
-
-              <div className="min-w-0">
-                <p className="text-xs text-gray-400">Email Address</p>
-
-                <p className="truncate text-sm font-semibold text-gray-800">
-                  {displayUser?.email || "Not available"}
-                </p>
-              </div>
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200/70 bg-white px-4 py-2.5 shadow-xs">
+              <ShieldCheck size={18} className="text-purple-700" />
+              <span className="text-sm font-semibold capitalize text-slate-700">
+                {userRole || "student"}
+              </span>
             </div>
-          </div>
+          </header>
 
-          <div className="mt-5 flex flex-wrap gap-3">
-            <Link
-              to="/update-account"
-              className="rounded-xl bg-purple-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-purple-800"
-            >
-              Edit Account
-            </Link>
-
-            <Link
-              to="/update-password"
-              className="rounded-xl border border-gray-200 bg-white px-5 py-3 text-sm font-bold text-gray-700 transition hover:bg-gray-50"
-            >
-              Change Password
-            </Link>
-          </div>
-        </section>
-
-        {/* WELCOME BANNER */}
-
-        <section className="mb-8 flex flex-col justify-between gap-6 overflow-hidden rounded-2xl bg-gradient-to-r from-purple-700 to-indigo-600 p-6 text-white shadow-lg sm:flex-row sm:items-center sm:p-9">
-          <div className="max-w-2xl">
-            <span className="text-xs font-bold tracking-widest text-purple-200">
-              {isInstructor ? "INSTRUCTOR PANEL" : "YOUR LEARNING SPACE"}
-            </span>
-
-            <h2 className="mt-3 text-2xl font-extrabold sm:text-3xl">
-              {isInstructor
-                ? "Create. Teach. Inspire."
-                : "Keep learning, keep growing."}
-            </h2>
-
-            <p className="mt-3 text-sm leading-6 text-purple-100">
-              {isInstructor
-                ? "Manage your courses and help students learn new skills."
-                : "Continue your learning journey and build new skills every day."}
-            </p>
-
-            <Link
-              to={isInstructor ? "/create-course" : "/courses"}
-              className="mt-6 inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-purple-700 transition hover:bg-purple-50"
-            >
-              {isInstructor ? "Create New Course" : "Explore Courses"}
-              <ArrowRight size={17} />
-            </Link>
-          </div>
-
-          <div className="hidden rounded-full bg-white/10 p-7 text-white sm:block">
-            <GraduationCap size={90} />
-          </div>
-        </section>
-
-        {/* STATISTICS */}
-
-        <section className="mb-9">
-          {statsError && !isInstructor && (
-            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              <AlertCircle size={17} className="mr-2 inline" />
-              {statsError}
+          {error && (
+            <div className="mb-6 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              <AlertCircle size={18} />
+              {error}
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
-            {stats.map((item) => {
-              const Icon = item.icon;
+          {/* BANNER */}
 
-              return (
-                <div
-                  key={item.label}
-                  className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm transition hover:-translate-y-1 hover:shadow-md"
-                >
-                  <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-purple-50 text-purple-700">
-                    <Icon size={22} />
-                  </div>
+          <section className="mb-8 overflow-hidden rounded-3xl bg-gradient-to-r from-purple-700 via-purple-600 to-indigo-600 p-6 text-white shadow-md shadow-purple-700/15 sm:p-8">
+            <div className="flex flex-wrap items-center justify-between gap-6">
+              <div className="max-w-xl">
+                <p className="text-xs font-bold tracking-widest text-purple-200">
+                  {isInstructor ? "INSTRUCTOR PANEL" : "STUDENT LEARNING SPACE"}
+                </p>
 
-                  <p className="text-sm font-medium text-gray-500">
-                    {item.label}
-                  </p>
-
-                  <h2
-                    className={`mt-2 font-extrabold text-gray-900 ${
-                      item.value === "Not tracked"
-                        ? "text-lg"
-                        : "text-3xl"
-                    }`}
-                  >
-                    {item.value}
-                  </h2>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* FREE COURSE VIDEOS */}
-
-        {!isInstructor && (
-          <section className="mb-9">
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-xl font-bold text-gray-900">
-                  Free Course Videos
+                <h2 className="mt-2.5 text-2xl font-extrabold sm:text-3xl">
+                  {isInstructor
+                    ? "Create. Teach. Inspire."
+                    : "Keep learning, keep growing."}
                 </h2>
 
-                <p className="mt-1 text-sm text-gray-500">
-                  Watch published lessons from free courses without enrolling.
-                </p>
-              </div>
-
-              <Link
-                to="/videos"
-                className="flex items-center gap-2 text-sm font-semibold text-purple-700 hover:text-purple-900"
-              >
-                Video Library
-                <ArrowRight size={17} />
-              </Link>
-            </div>
-
-            {videosLoading ? (
-              <div className="rounded-2xl border border-gray-100 bg-white p-8 text-center">
-                <Loader2
-                  className="mx-auto animate-spin text-purple-700"
-                  size={30}
-                />
-
-                <p className="mt-3 text-sm text-gray-500">
-                  Loading free videos...
-                </p>
-              </div>
-            ) : videosError ? (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                <AlertCircle className="mr-2 inline" size={18} />
-                {videosError}
-
-                <button
-                  type="button"
-                  onClick={() => window.location.reload()}
-                  className="ml-3 inline-flex items-center gap-1 font-bold underline"
-                >
-                  <RefreshCw size={14} />
-                  Retry
-                </button>
-              </div>
-            ) : freeVideos.length === 0 ? (
-              <div className="rounded-2xl border border-gray-100 bg-white p-8 text-center">
-                <Video className="mx-auto text-gray-300" size={42} />
-
-                <h3 className="mt-3 font-bold text-gray-800">
-                  No free videos available yet
-                </h3>
-
-                <p className="mt-2 text-sm text-gray-500">
-                  Published free-course lessons will appear here.
+                <p className="mt-2.5 text-sm leading-6 text-purple-100">
+                  {isInstructor
+                    ? "Create courses, manage lessons, and help students build new skills."
+                    : "Explore courses, attend lessons, and improve your knowledge every day."}
                 </p>
 
                 <Link
-                  to="/courses"
-                  className="mt-5 inline-flex items-center gap-2 rounded-xl bg-purple-700 px-5 py-3 text-sm font-bold text-white hover:bg-purple-800"
+                  to={isInstructor ? "/create-course" : "/courses"}
+                  className="mt-6 inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-purple-700 transition hover:bg-purple-50"
                 >
-                  Explore Free Courses
+                  {isInstructor ? "Create New Course" : "Explore Courses"}
                   <ArrowRight size={17} />
                 </Link>
               </div>
-            ) : (
-              <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-                {freeVideos.map((video) => (
-                  <div
-                    key={video._id}
-                    className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-md"
-                  >
-                    <div className="relative flex h-40 items-center justify-center bg-gradient-to-br from-purple-900 to-indigo-900">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedVideo(video)}
-                        className="flex h-16 w-16 items-center justify-center rounded-full bg-white/20 text-white transition hover:scale-110 hover:bg-white/30"
-                        aria-label={`Watch ${video.title}`}
-                      >
-                        <PlayCircle size={48} />
-                      </button>
 
-                      <span className="absolute bottom-3 right-3 rounded-lg bg-black/60 px-2 py-1 text-xs text-white">
-                        <Clock size={12} className="mr-1 inline" />
-                        {formatDuration(video.duration)}
-                      </span>
+              <div className="hidden rounded-full bg-white/10 p-7 sm:block">
+                <GraduationCap size={80} />
+              </div>
+            </div>
+          </section>
 
-                      <span className="absolute left-3 top-3 rounded-lg bg-green-500 px-3 py-1 text-xs font-bold text-white">
-                        FREE
-                      </span>
-                    </div>
+          {/* STATISTICS */}
 
-                    <div className="p-5">
-                      <p className="text-xs font-bold uppercase tracking-wide text-purple-700">
-                        {video.courseTitle}
-                      </p>
+          <section className="mb-9">
+            <div className="mb-5">
+              <h2 className="text-xl font-bold text-slate-900">
+                {isInstructor ? "Teaching Overview" : "Learning Overview"}
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                {isInstructor
+                  ? "Overview of your teaching activities."
+                  : "Track your learning progress."}
+              </p>
+            </div>
 
-                      <h3 className="mt-2 line-clamp-2 text-lg font-bold text-gray-900">
-                        {video.title}
-                      </h3>
-
-                      {video.description && (
-                        <p className="mt-2 line-clamp-2 text-sm text-gray-500">
-                          {video.description}
-                        </p>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => setSelectedVideo(video)}
-                        className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-purple-700 px-4 py-3 text-sm font-bold text-white transition hover:bg-purple-800"
-                      >
-                        <PlayCircle size={18} />
-                        Watch Video
-                      </button>
-                    </div>
-                  </div>
-                ))}
+            {statsError && (
+              <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                <AlertCircle size={17} className="mr-2 inline" />
+                {statsError}
               </div>
             )}
+
+            <div
+              className={`grid gap-5 ${
+                isInstructor
+                  ? "sm:grid-cols-2 xl:grid-cols-4"
+                  : "sm:grid-cols-2 xl:grid-cols-3"
+              }`}
+            >
+              {stats.map((item) => {
+                const Icon = item.icon;
+
+                return (
+                  <div
+                    key={item.label}
+                    className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-xs transition hover:-translate-y-0.5 hover:shadow-md"
+                  >
+                    <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-purple-50 text-purple-700">
+                      <Icon size={21} />
+                    </div>
+
+                    <p className="text-sm font-medium text-slate-500">
+                      {item.label}
+                    </p>
+
+                    <h3 className="mt-1.5 text-3xl font-extrabold text-slate-900">
+                      {!isInstructor && statsLoading ? "..." : item.value}
+                    </h3>
+                  </div>
+                );
+              })}
+            </div>
           </section>
-        )}
 
-        {/* QUICK ACTIONS */}
+          {/* COURSE PROGRESS - STUDENT ONLY */}
 
-        <section>
-          <div className="mb-5">
-            <h2 className="text-xl font-bold text-gray-900">
-              {isInstructor ? "Course Management" : "Continue Learning"}
-            </h2>
-
-            <p className="mt-1 text-sm text-gray-500">
-              {isInstructor
-                ? "Manage your teaching activities."
-                : "Pick up where you left off."}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            {isInstructor ? (
-              <>
-                <Link
-                  to="/create-course"
-                  className="group rounded-2xl border border-gray-100 bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:border-purple-200 hover:shadow-lg"
-                >
-                  <Plus size={27} className="mb-5 text-purple-700" />
-
-                  <h3 className="text-lg font-bold text-gray-900">
-                    Create a Course
-                  </h3>
-
-                  <p className="mt-2 text-sm text-gray-500">
-                    Publish a new learning experience.
+          {!isInstructor && (
+            <section className="mb-9">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-bold text-slate-900">
+                    My Course Progress
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    See how much of each course you have completed.
                   </p>
-
-                  <ArrowRight
-                    size={19}
-                    className="mt-5 text-purple-700 transition group-hover:translate-x-1"
-                  />
-                </Link>
+                </div>
 
                 <Link
                   to="/my-courses"
-                  className="group rounded-2xl border border-gray-100 bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:border-purple-200 hover:shadow-lg"
+                  className="inline-flex items-center gap-2 text-sm font-bold text-purple-700 hover:text-purple-900"
                 >
-                  <BookOpen size={27} className="mb-5 text-purple-700" />
-
-                  <h3 className="text-lg font-bold text-gray-900">
-                    Manage Courses
-                  </h3>
-
-                  <p className="mt-2 text-sm text-gray-500">
-                    Edit courses and add video lessons.
-                  </p>
-
-                  <ArrowRight
-                    size={19}
-                    className="mt-5 text-purple-700 transition group-hover:translate-x-1"
-                  />
+                  My Courses
+                  <ArrowRight size={17} />
                 </Link>
-              </>
-            ) : (
-              <>
-                <Link
-                  to="/my-learning"
-                  className="group rounded-2xl border border-gray-100 bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:border-purple-200 hover:shadow-lg"
-                >
-                  <PlayCircle size={27} className="mb-5 text-purple-700" />
-
-                  <h3 className="text-lg font-bold text-gray-900">
-                    My Learning
-                  </h3>
-
-                  <p className="mt-2 text-sm text-gray-500">
-                    Continue your enrolled courses.
-                  </p>
-
-                  <ArrowRight
-                    size={19}
-                    className="mt-5 text-purple-700 transition group-hover:translate-x-1"
-                  />
-                </Link>
-
-                <Link
-                  to="/quizzes"
-                  className="group rounded-2xl border border-gray-100 bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:border-purple-200 hover:shadow-lg"
-                >
-                  <ClipboardList size={27} className="mb-5 text-purple-700" />
-
-                  <h3 className="text-lg font-bold text-gray-900">
-                    Practice Quizzes
-                  </h3>
-
-                  <p className="mt-2 text-sm text-gray-500">
-                    Test your knowledge and improve.
-                  </p>
-
-                  <ArrowRight
-                    size={19}
-                    className="mt-5 text-purple-700 transition group-hover:translate-x-1"
-                  />
-                </Link>
-              </>
-            )}
-          </div>
-        </section>
-      </main>
-
-      {/* VIDEO PLAYER MODAL */}
-
-      {selectedVideo && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-3 backdrop-blur-sm sm:p-6"
-          onClick={() => setSelectedVideo(null)}
-        >
-          <div
-            className="w-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b p-4">
-              <div className="min-w-0 pr-3">
-                <h2 className="truncate font-bold text-gray-900">
-                  {selectedVideo.title}
-                </h2>
-
-                <p className="mt-1 text-xs text-gray-500">
-                  {selectedVideo.courseTitle}
-                </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setSelectedVideo(null)}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200"
-                aria-label="Close video player"
-              >
-                <X size={21} />
-              </button>
-            </div>
-
-            <video
-              key={selectedVideo._id}
-              src={selectedVideo.videoUrl}
-              controls
-              autoPlay
-              playsInline
-              onEnded={() => handleVideoCompleted(selectedVideo)}
-              className="max-h-[65vh] w-full bg-black"
-            >
-              Your browser does not support video playback.
-            </video>
-
-            <div className="p-5">
-              <h3 className="mb-2 font-bold text-gray-900">
-                About this lesson
-              </h3>
-
-              <p className="text-sm text-gray-500">
-                {selectedVideo.description || "No description available."}
-              </p>
-
-              {courseProgress && (
-                <div className="mt-5 rounded-xl bg-gray-50 p-4">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="text-sm font-semibold text-gray-700">
-                      Course Progress
-                    </span>
-
-                    <span className="text-sm font-bold text-purple-700">
-                      {courseProgress.percentage || 0}%
-                    </span>
-                  </div>
-
-                  <div className="h-2 overflow-hidden rounded-full bg-gray-200">
-                    <div
-                      className="h-full rounded-full bg-purple-600 transition-all duration-500"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          Math.max(0, courseProgress.percentage || 0)
-                        )}%`,
-                      }}
-                    />
-                  </div>
-
-                  <p className="mt-2 text-xs text-gray-500">
-                    {courseProgress.completedCount || 0} of{" "}
-                    {courseProgress.totalVideos || 0} lessons completed
+              {statsLoading ? (
+                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
+                  <Loader2
+                    size={26}
+                    className="mx-auto animate-spin text-purple-600"
+                  />
+                  <p className="mt-3 text-sm text-slate-500">
+                    Loading course progress...
                   </p>
+                </div>
+              ) : courseProgress.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
+                  <BookOpen
+                    size={32}
+                    className="mx-auto text-purple-400"
+                  />
+                  <p className="mt-3 font-semibold text-slate-800">
+                    No enrolled courses yet
+                  </p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Enroll in a course to start learning.
+                  </p>
+                  <Link
+                    to="/courses"
+                    className="mt-4 inline-flex items-center gap-2 rounded-xl bg-purple-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-purple-700"
+                  >
+                    Explore Courses
+                    <ArrowRight size={16} />
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid gap-4">
+                  {courseProgress.map((item) => (
+                    <div
+                      key={item.courseId}
+                      className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <h3 className="truncate font-bold text-slate-900">
+                            {item.title}
+                          </h3>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {item.completedCount} of {item.totalVideos} lessons completed
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {item.isCompleted && (
+                            <CheckCircle
+                              size={18}
+                              className="text-green-600"
+                            />
+                          )}
+                          <span
+                            className={`text-lg font-extrabold ${
+                              item.isCompleted
+                                ? "text-green-600"
+                                : "text-purple-700"
+                            }`}
+                          >
+                            {item.percentage}%
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 h-2.5 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${
+                            item.isCompleted
+                              ? "bg-green-500"
+                              : "bg-purple-600"
+                          }`}
+                          style={{ width: `${item.percentage}%` }}
+                        />
+                      </div>
+
+                      <p className="mt-3 text-xs font-medium text-slate-500">
+                        {item.isCompleted
+                          ? "Course completed!"
+                          : item.completedCount > 0
+                            ? "Keep going! You are making progress."
+                            : "Not started yet. Start watching your lessons."}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               )}
+            </section>
+          )}
 
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-                <div className="min-w-0 flex-1 text-sm">
-                  {progressMessage && (
-                    <p
-                      className={
-                        progressMessage.toLowerCase().includes("unable")
-                          ? "text-red-600"
-                          : "text-green-600"
-                      }
-                    >
-                      {progressMessage}
-                    </p>
-                  )}
+          {/* ACCOUNT INFO */}
+
+          <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-xs">
+            <h2 className="text-lg font-bold text-slate-900">
+              Account Information
+            </h2>
+
+            <p className="mt-1 text-sm text-slate-500">
+              Your registered account details.
+            </p>
+
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-4">
+                <User size={20} className="text-purple-700" />
+                <div className="min-w-0">
+                  <p className="text-xs text-slate-400">Full Name</p>
+                  <p className="truncate text-sm font-semibold text-slate-800">
+                    {displayUser?.name || "Not available"}
+                  </p>
                 </div>
+              </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleVideoCompleted(selectedVideo)}
-                  disabled={
-                    progressSaving ||
-                    completedVideoIds.includes(selectedVideo._id)
-                  }
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-green-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {progressSaving ? (
-                    <>
-                      <Loader2 size={17} className="animate-spin" />
-                      Saving...
-                    </>
-                  ) : completedVideoIds.includes(selectedVideo._id) ? (
-                    "✓ Completed"
-                  ) : (
-                    "Mark as Completed"
-                  )}
-                </button>
+              <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-4">
+                <Mail size={20} className="text-purple-700" />
+                <div className="min-w-0">
+                  <p className="text-xs text-slate-400">Email Address</p>
+                  <p className="truncate text-sm font-semibold text-slate-800">
+                    {displayUser?.email || "Not available"}
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
+
+            <Link
+              to="/profile"
+              className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-purple-700 hover:text-purple-900"
+            >
+              View Profile
+              <ArrowRight size={17} />
+            </Link>
+          </section>
         </div>
-      )}
+      </main>
     </div>
   );
 }

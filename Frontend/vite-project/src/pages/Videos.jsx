@@ -1,5 +1,5 @@
 
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import {
   Video,
   Plus,
@@ -18,12 +18,14 @@ import {
   PlayCircle,
   FileVideo,
   ChevronDown,
+  CheckCircle,
 } from "lucide-react";
 
 import {
   videoAPI,
   courseAPI,
   enrollmentAPI,
+  progressAPI,
 } from "../services/api";
 
 export default function Videos({ user }) {
@@ -38,10 +40,15 @@ export default function Videos({ user }) {
   const [search, setSearch] = useState("");
   const [selectedCourse, setSelectedCourse] = useState("all");
 
+  const [completedVideoIds, setCompletedVideoIds] = useState(new Set());
+  const completedIdsRef = useRef(new Set());
+  const completionInFlight = useRef(new Set());
+
   const [showForm, setShowForm] = useState(false);
   const [editingVideo, setEditingVideo] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [selectedVideo, setSelectedVideo] = useState(null);
+  const [completionLoading, setCompletionLoading] = useState(false);
 
   const [form, setForm] = useState({
     title: "",
@@ -56,7 +63,7 @@ export default function Videos({ user }) {
     value === true || value === "true";
 
   // ======================================
-  // LOAD COURSES AND VIDEOS
+  // LOAD COURSES, VIDEOS AND PROGRESS
   // ======================================
 
   const loadData = useCallback(async () => {
@@ -67,11 +74,9 @@ export default function Videos({ user }) {
       let availableCourses = [];
 
       if (isInstructor) {
-        // Instructor/admin: load manageable courses.
         const response = await courseAPI.getMine();
         availableCourses = response.courses || [];
       } else {
-        // Student: load only enrolled courses.
         const response = await enrollmentAPI.getMyCourses();
 
         availableCourses = (response.enrollments || [])
@@ -81,21 +86,17 @@ export default function Videos({ user }) {
 
       setCourses(availableCourses);
 
-      // Load videos for each available course.
       const videoResponses = await Promise.all(
         availableCourses.map(async (course) => {
           try {
             const response = await videoAPI.getByCourse(course._id);
 
-            const courseVideos = (response.videos || []).map(
-              (video) => ({
-                ...video,
-                isPublished: normalizePublished(video.isPublished),
-                course: video.course || course,
-              })
-            );
+            const courseVideos = (response.videos || []).map((video) => ({
+              ...video,
+              isPublished: normalizePublished(video.isPublished),
+              course: video.course || course,
+            }));
 
-            // Students must not see draft videos.
             return isInstructor
               ? courseVideos
               : courseVideos.filter((video) => video.isPublished);
@@ -110,6 +111,32 @@ export default function Videos({ user }) {
       );
 
       setVideos(videoResponses.flat());
+
+      // Load completed video IDs for students.
+      if (!isInstructor) {
+        const progressResponses = await Promise.all(
+          availableCourses.map(async (course) => {
+            try {
+              const response = await progressAPI.getCourseProgress(course._id);
+              return response.progress?.completedVideos || [];
+            } catch {
+              return [];
+            }
+          })
+        );
+
+        const completedIds = new Set(
+          progressResponses.flat().map((item) =>
+            String(item?._id || item)
+          )
+        );
+
+        completedIdsRef.current = completedIds;
+        setCompletedVideoIds(completedIds);
+      } else {
+        completedIdsRef.current = new Set();
+        setCompletedVideoIds(new Set());
+      }
     } catch (err) {
       console.error("Failed to load videos:", err);
       setError(err.message || "Failed to load videos.");
@@ -123,6 +150,49 @@ export default function Videos({ user }) {
   useEffect(() => {
     loadData();
   }, [loadData, user?._id, user?.id]);
+
+  // ======================================
+  // MARK VIDEO COMPLETED
+  // ======================================
+
+  const handleVideoEnded = async () => {
+    if (isInstructor || !selectedVideo) return;
+
+    const videoId = String(selectedVideo._id);
+    const courseId = String(
+      selectedVideo.course?._id || selectedVideo.course || ""
+    );
+
+    if (!videoId || !courseId) return;
+
+    if (
+      completedIdsRef.current.has(videoId) ||
+      completionInFlight.current.has(videoId)
+    ) {
+      return;
+    }
+
+    completionInFlight.current.add(videoId);
+    setCompletionLoading(true);
+
+    try {
+      await progressAPI.markVideoCompleted(courseId, videoId);
+
+      const updatedIds = new Set(completedIdsRef.current);
+      updatedIds.add(videoId);
+
+      completedIdsRef.current = updatedIds;
+      setCompletedVideoIds(updatedIds);
+    } catch (err) {
+      console.error("Failed to save video progress:", err);
+      setError(
+        err.message || "Unable to save video progress. Please try again."
+      );
+    } finally {
+      completionInFlight.current.delete(videoId);
+      setCompletionLoading(false);
+    }
+  };
 
   // ======================================
   // FILTER VIDEOS
@@ -249,24 +319,17 @@ export default function Videos({ user }) {
       formData.append("title", form.title.trim());
       formData.append("description", form.description);
       formData.append("order", String(parsedOrder));
-      formData.append(
-        "isPublished",
-        publishValue ? "true" : "false"
-      );
+      formData.append("isPublished", publishValue ? "true" : "false");
 
       if (form.file) {
         formData.append("video", form.file);
       }
 
-      let response;
-
       if (wasEditing) {
-        response = await videoAPI.update(videoId, formData);
+        await videoAPI.update(videoId, formData);
       } else {
-        response = await videoAPI.upload(form.courseId, formData);
+        await videoAPI.upload(form.courseId, formData);
       }
-
-      console.log("Video save response:", response);
 
       resetForm();
       await loadData();
@@ -350,10 +413,7 @@ export default function Videos({ user }) {
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-4">
-        <Loader2
-          className="animate-spin text-purple-600"
-          size={35}
-        />
+        <Loader2 className="animate-spin text-purple-600" size={35} />
         <p className="text-sm text-slate-500">
           Loading your video library...
         </p>
@@ -453,10 +513,7 @@ export default function Videos({ user }) {
               {error}
             </div>
 
-            <button
-              onClick={loadData}
-              className="p-2 text-red-700"
-            >
+            <button onClick={loadData} className="p-2 text-red-700">
               <RefreshCw size={18} />
             </button>
           </div>
@@ -512,9 +569,7 @@ export default function Videos({ user }) {
 
         <div className="flex items-center justify-between mb-5">
           <h2 className="text-xl font-bold text-slate-900">
-            {selectedCourse === "all"
-              ? "All Lessons"
-              : "Course Lessons"}
+            {selectedCourse === "all" ? "All Lessons" : "Course Lessons"}
           </h2>
 
           <p className="text-sm text-slate-500">
@@ -553,84 +608,90 @@ export default function Videos({ user }) {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredVideos.map((video) => (
-              <div
-                key={video._id}
-                className="group bg-white border border-slate-200 rounded-2xl overflow-hidden hover:shadow-xl transition"
-              >
-                <div className="relative aspect-video bg-gradient-to-br from-slate-900 via-purple-950 to-slate-900 flex items-center justify-center">
-                  <Play
-                    size={35}
-                    className="text-white fill-white"
-                  />
+            {filteredVideos.map((video) => {
+              const isCompleted = completedVideoIds.has(String(video._id));
 
-                  <span className="absolute bottom-3 right-3 bg-black/70 text-white text-xs px-2.5 py-1 rounded-lg">
-                    <Clock size={12} className="inline mr-1" />
-                    {formatDuration(video.duration)}
-                  </span>
+              return (
+                <div
+                  key={video._id}
+                  className="group bg-white border border-slate-200 rounded-2xl overflow-hidden hover:shadow-xl transition"
+                >
+                  <div className="relative aspect-video bg-gradient-to-br from-slate-900 via-purple-950 to-slate-900 flex items-center justify-center">
+                    <Play size={35} className="text-white fill-white" />
 
-                  <span className="absolute top-3 left-3 bg-white/15 text-white text-xs px-3 py-1.5 rounded-lg">
-                    Lesson {video.order}
-                  </span>
-                </div>
-
-                <div className="p-5">
-                  <p className="text-xs text-purple-700 font-semibold mb-3">
-                    {video.course?.title || "Course"}
-                  </p>
-
-                  <h3 className="font-bold text-slate-900 text-lg">
-                    {video.title}
-                  </h3>
-
-                  {isInstructor && (
-                    <span
-                      className={`inline-flex mt-2 rounded-full px-3 py-1 text-xs font-semibold ${
-                        video.isPublished
-                          ? "bg-green-100 text-green-700"
-                          : "bg-yellow-100 text-yellow-700"
-                      }`}
-                    >
-                      {video.isPublished ? "Published" : "Draft"}
+                    <span className="absolute bottom-3 right-3 bg-black/70 text-white text-xs px-2.5 py-1 rounded-lg">
+                      <Clock size={12} className="inline mr-1" />
+                      {formatDuration(video.duration)}
                     </span>
-                  )}
 
-                  <p className="text-sm text-slate-500 mt-2 line-clamp-2">
-                    {video.description || "No description available."}
-                  </p>
+                    <span className="absolute top-3 left-3 bg-white/15 text-white text-xs px-3 py-1.5 rounded-lg">
+                      Lesson {video.order}
+                    </span>
+                  </div>
 
-                  <div className="flex items-center justify-between border-t border-slate-100 mt-5 pt-4">
-                    <button
-                      onClick={() => setSelectedVideo(video)}
-                      className="flex items-center gap-2 bg-purple-600 hover:bg-purple-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold"
-                    >
-                      <Play size={15} />
-                      Watch Video
-                    </button>
+                  <div className="p-5">
+                    <p className="text-xs text-purple-700 font-semibold mb-3">
+                      {video.course?.title || "Course"}
+                    </p>
 
-                    {canManage(video) && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => openEditForm(video)}
-                          title="Edit video"
-                          className="h-10 w-10 flex items-center justify-center rounded-xl bg-blue-50 text-blue-600"
-                        >
-                          <Edit size={17} />
-                        </button>
+                    <h3 className="font-bold text-slate-900 text-lg">
+                      {video.title}
+                    </h3>
 
-                        <button
-                          onClick={() => handleDelete(video)}
-                          title="Delete video"
-                          className="h-10 w-10 flex items-center justify-center rounded-xl bg-red-50 text-red-600"
-                        >
-                          <Trash2 size={17} />
-                        </button>
-                      </div>
-                    )}
+                    {isInstructor ? (
+                      <span
+                        className={`inline-flex mt-2 rounded-full px-3 py-1 text-xs font-semibold ${
+                          video.isPublished
+                            ? "bg-green-100 text-green-700"
+                            : "bg-yellow-100 text-yellow-700"
+                        }`}
+                      >
+                        {video.isPublished ? "Published" : "Draft"}
+                      </span>
+                    ) : isCompleted ? (
+                      <span className="inline-flex mt-2 items-center gap-1 rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
+                        <CheckCircle size={13} />
+                        Completed
+                      </span>
+                    ) : null}
+
+                    <p className="text-sm text-slate-500 mt-2 line-clamp-2">
+                      {video.description || "No description available."}
+                    </p>
+
+                    <div className="flex items-center justify-between border-t border-slate-100 mt-5 pt-4">
+                      <button
+                        onClick={() => setSelectedVideo(video)}
+                        className="flex items-center gap-2 bg-purple-600 hover:bg-purple-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold"
+                      >
+                        <Play size={15} />
+                        {isCompleted ? "Watch Again" : "Watch Video"}
+                      </button>
+
+                      {canManage(video) && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => openEditForm(video)}
+                            title="Edit video"
+                            className="h-10 w-10 flex items-center justify-center rounded-xl bg-blue-50 text-blue-600"
+                          >
+                            <Edit size={17} />
+                          </button>
+
+                          <button
+                            onClick={() => handleDelete(video)}
+                            title="Delete video"
+                            className="h-10 w-10 flex items-center justify-center rounded-xl bg-red-50 text-red-600"
+                          >
+                            <Trash2 size={17} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -660,10 +721,7 @@ export default function Videos({ user }) {
               </button>
             </div>
 
-            <form
-              onSubmit={handleSubmit}
-              className="p-6 space-y-5"
-            >
+            <form onSubmit={handleSubmit} className="p-6 space-y-5">
               <div>
                 <label className="block text-sm font-semibold mb-2">
                   Video Title
@@ -750,8 +808,6 @@ export default function Videos({ user }) {
                 />
               </div>
 
-              {/* PUBLISH SWITCH */}
-
               <div className="border border-slate-200 rounded-2xl p-4">
                 <div className="flex items-center justify-between gap-4">
                   <div>
@@ -778,16 +834,12 @@ export default function Videos({ user }) {
                       }))
                     }
                     className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
-                      form.isPublished
-                        ? "bg-green-600"
-                        : "bg-slate-300"
+                      form.isPublished ? "bg-green-600" : "bg-slate-300"
                     }`}
                   >
                     <span
                       className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                        form.isPublished
-                          ? "translate-x-6"
-                          : "translate-x-1"
+                        form.isPublished ? "translate-x-6" : "translate-x-1"
                       }`}
                     />
                   </button>
@@ -797,9 +849,7 @@ export default function Videos({ user }) {
                   Status:{" "}
                   <span
                     className={
-                      form.isPublished
-                        ? "text-green-600"
-                        : "text-amber-600"
+                      form.isPublished ? "text-green-600" : "text-amber-600"
                     }
                   >
                     {form.isPublished ? "PUBLISHED" : "DRAFT"}
@@ -809,16 +859,11 @@ export default function Videos({ user }) {
 
               <div>
                 <label className="block text-sm font-semibold mb-2">
-                  {editingVideo
-                    ? "Replace Video (Optional)"
-                    : "Video File"}
+                  {editingVideo ? "Replace Video (Optional)" : "Video File"}
                 </label>
 
                 <label className="border-2 border-dashed border-purple-200 bg-purple-50 rounded-2xl p-7 flex flex-col items-center cursor-pointer">
-                  <Upload
-                    size={25}
-                    className="text-purple-600 mb-3"
-                  />
+                  <Upload size={25} className="text-purple-600 mb-3" />
 
                   <span className="text-sm font-semibold text-slate-700 text-center">
                     {form.file
@@ -857,10 +902,7 @@ export default function Videos({ user }) {
                   className="flex-1 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white rounded-xl py-3 font-semibold flex justify-center items-center gap-2"
                 >
                   {submitting ? (
-                    <Loader2
-                      className="animate-spin"
-                      size={19}
-                    />
+                    <Loader2 className="animate-spin" size={19} />
                   ) : (
                     <Upload size={18} />
                   )}
@@ -907,6 +949,7 @@ export default function Videos({ user }) {
               controls
               autoPlay
               playsInline
+              onEnded={handleVideoEnded}
               className="w-full max-h-[65vh] bg-black"
             />
 
@@ -916,9 +959,28 @@ export default function Videos({ user }) {
               </p>
 
               <p className="text-sm text-slate-500">
-                {selectedVideo.description ||
-                  "No description available."}
+                {selectedVideo.description || "No description available."}
               </p>
+
+              {!isInstructor && (
+                <div className="mt-4">
+                  {completedVideoIds.has(String(selectedVideo._id)) ? (
+                    <p className="flex items-center gap-2 text-sm font-semibold text-green-700">
+                      <CheckCircle size={18} />
+                      Video completed!
+                    </p>
+                  ) : completionLoading ? (
+                    <p className="flex items-center gap-2 text-sm text-purple-700">
+                      <Loader2 size={17} className="animate-spin" />
+                      Saving your progress...
+                    </p>
+                  ) : (
+                    <p className="text-xs text-slate-500">
+                      This lesson will be marked completed when the video ends.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

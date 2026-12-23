@@ -1,4 +1,3 @@
-
 import { useEffect, useState, useCallback } from "react";
 import {
   BrowserRouter,
@@ -25,7 +24,59 @@ import Videos from "./pages/Videos";
 import InstructorDashboard from "./pages/InstructorDashboard";
 
 import { authAPI } from "./services/api";
-import { Loader2 } from "lucide-react";
+import { Sparkles } from "lucide-react";
+
+function SplashScreen() {
+  return (
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[#f6f7fb] px-6">
+      {/* Ambient backdrop glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute h-72 w-72 rounded-full bg-purple-400/15 blur-3xl"
+      />
+
+      <div className="relative flex flex-col items-center text-center">
+        <div className="relative mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-purple-700 to-indigo-600 text-white shadow-lg shadow-purple-700/25">
+          <Sparkles size={28} />
+          <span
+            aria-hidden="true"
+            className="absolute -inset-1.5 animate-ping rounded-3xl border border-purple-500/30 [animation-duration:2.2s]"
+          />
+        </div>
+
+        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+          Cognify
+        </h1>
+
+        <p className="mt-1.5 text-sm font-medium text-slate-500">
+          Preparing your workspace...
+        </p>
+
+        {/* Subtle progress bar */}
+        <div className="mt-5 h-1.5 w-40 overflow-hidden rounded-full bg-purple-100">
+          <div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-purple-600 to-indigo-600" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ProtectedRoute({ user, children }) {
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  return children;
+}
+
+function RoleRoute({ user, allowed, fallback = "/dashboard", children }) {
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  if (!allowed) {
+    return <Navigate to={fallback} replace />;
+  }
+  return children;
+}
 
 function AuthApp() {
   const [user, setUser] = useState(null);
@@ -45,11 +96,10 @@ function AuthApp() {
     const checkAuth = async () => {
       try {
         const result = await authAPI.getProfile();
-
         if (active) {
           setUser(result.user || result);
         }
-      } catch (error) {
+      } catch {
         if (active) {
           setUser(null);
         }
@@ -68,36 +118,16 @@ function AuthApp() {
   }, []);
 
   if (checking) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#f6f7fb]">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-purple-100">
-          <Loader2
-            size={32}
-            className="animate-spin text-purple-700"
-          />
-        </div>
-
-        <h2 className="text-xl font-extrabold text-gray-900">
-          Cognify
-        </h2>
-
-        <p className="text-sm text-gray-500">
-          Loading your learning experience...
-        </p>
-      </div>
-    );
+    return <SplashScreen />;
   }
 
   const userRole = String(user?.role || "").toLowerCase();
-
   const isInstructor = ["instructor", "admin"].includes(userRole);
   const isStudent = userRole === "student";
 
   return (
     <Routes>
-
       {/* Public Routes */}
-
       <Route
         path="/login"
         element={
@@ -108,7 +138,6 @@ function AuthApp() {
           )
         }
       />
-
       <Route
         path="/register"
         element={
@@ -120,199 +149,123 @@ function AuthApp() {
         }
       />
 
-      {/* Dashboard */}
-
+      {/* Core Authenticated Routes */}
       <Route
         path="/dashboard"
         element={
-          user ? (
+          <ProtectedRoute user={user}>
             <Dashboard
               user={user}
               onLogin={handleLogin}
               onLogout={handleLogout}
             />
-          ) : (
-            <Navigate to="/login" replace />
-          )
+          </ProtectedRoute>
         }
       />
-
-      {/* Profile */}
-
       <Route
         path="/profile"
         element={
-          user ? (
-            <Profile
-              user={user}
-              onLogout={handleLogout}
-            />
-          ) : (
-            <Navigate to="/login" replace />
-          )
+          <ProtectedRoute user={user}>
+            <Profile user={user} onLogout={handleLogout} />
+          </ProtectedRoute>
         }
       />
-
-      {/* Account Routes */}
-
       <Route
         path="/update-account"
         element={
-          user ? (
-            <UpdateAccount
-              user={user}
-              onLogin={handleLogin}
-            />
-          ) : (
-            <Navigate to="/login" replace />
-          )
+          <ProtectedRoute user={user}>
+            <UpdateAccount user={user} onLogin={handleLogin} />
+          </ProtectedRoute>
         }
       />
-
       <Route
         path="/update-password"
         element={
-          user ? (
+          <ProtectedRoute user={user}>
             <UpdatePassword />
-          ) : (
-            <Navigate to="/login" replace />
-          )
+          </ProtectedRoute>
         }
       />
 
-      {/* Course Routes */}
-
+      {/* Course & Learning Routes */}
       <Route
         path="/courses"
         element={
-          user ? (
+          <ProtectedRoute user={user}>
             <Courses />
-          ) : (
-            <Navigate to="/login" replace />
-          )
+          </ProtectedRoute>
         }
       />
-
       <Route
         path="/courses/:courseId"
         element={
-          user ? (
+          <ProtectedRoute user={user}>
             <CourseDetails />
-          ) : (
-            <Navigate to="/login" replace />
-          )
+          </ProtectedRoute>
         }
       />
-
-      {/* Student Enrollment Routes */}
-
-      <Route
-        path="/my-courses"
-        element={
-          user && isStudent ? (
-            <MyCourses />
-          ) : (
-            <Navigate
-              to={user ? "/dashboard" : "/login"}
-              replace
-            />
-          )
-        }
-      />
-
-      {/* Video Routes */}
-
       <Route
         path="/videos"
         element={
-          user ? (
+          <ProtectedRoute user={user}>
             <Videos user={user} />
-          ) : (
-            <Navigate to="/login" replace />
-          )
+          </ProtectedRoute>
         }
       />
-
-      {/* Instructor/Admin Routes */}
-
-      <Route
-        path="/create-course"
-        element={
-          user && isInstructor ? (
-            <CreateCourse />
-          ) : (
-            <Navigate
-              to={user ? "/dashboard" : "/login"}
-              replace
-            />
-          )
-        }
-      />
-
-      <Route
-        path="/instructor-dashboard"
-        element={
-          user && isInstructor ? (
-            <InstructorDashboard user={user} />
-          ) : (
-            <Navigate
-              to={user ? "/dashboard" : "/login"}
-              replace
-            />
-          )
-        }
-      />
-
-      {/* Notes */}
-
       <Route
         path="/notes"
         element={
-          user ? (
+          <ProtectedRoute user={user}>
             <Notes />
-          ) : (
-            <Navigate to="/login" replace />
-          )
+          </ProtectedRoute>
         }
       />
-
-      {/* Quizzes */}
-
       <Route
         path="/quizzes"
         element={
-          user ? (
+          <ProtectedRoute user={user}>
             <Quizzes user={user} />
-          ) : (
-            <Navigate to="/login" replace />
-          )
+          </ProtectedRoute>
         }
       />
 
-      {/* Default Route */}
+      {/* Student Routes */}
+      <Route
+        path="/my-courses"
+        element={
+          <RoleRoute user={user} allowed={isStudent}>
+            <MyCourses />
+          </RoleRoute>
+        }
+      />
 
+      {/* Instructor / Admin Routes */}
+      <Route
+        path="/create-course"
+        element={
+          <RoleRoute user={user} allowed={isInstructor}>
+            <CreateCourse />
+          </RoleRoute>
+        }
+      />
+      <Route
+        path="/instructor-dashboard"
+        element={
+          <RoleRoute user={user} allowed={isInstructor}>
+            <InstructorDashboard user={user} />
+          </RoleRoute>
+        }
+      />
+
+      {/* Fallbacks */}
       <Route
         path="/"
-        element={
-          <Navigate
-            to={user ? "/dashboard" : "/login"}
-            replace
-          />
-        }
+        element={<Navigate to={user ? "/dashboard" : "/login"} replace />}
       />
-
-      {/* Not Found */}
-
       <Route
         path="*"
-        element={
-          <Navigate
-            to={user ? "/dashboard" : "/login"}
-            replace
-          />
-        }
+        element={<Navigate to={user ? "/dashboard" : "/login"} replace />}
       />
-
     </Routes>
   );
 }
