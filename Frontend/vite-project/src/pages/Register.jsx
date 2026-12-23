@@ -10,6 +10,8 @@ import {
   UserPlus,
   Loader2,
   ArrowRight,
+  GraduationCap,
+  Users,
 } from "lucide-react";
 
 export default function Register({ onLogin }) {
@@ -19,6 +21,7 @@ export default function Register({ onLogin }) {
     name: "",
     email: "",
     password: "",
+    role: "student",
   });
 
   const [error, setError] = useState("");
@@ -59,17 +62,14 @@ export default function Register({ onLogin }) {
       subtitle="Start your learning journey with Cognify."
     >
       <form onSubmit={handleSubmit} className="space-y-5">
-
         {/* Full Name */}
         <div>
           <label className={labelClass}>Full name</label>
-
           <div className="relative">
             <User
               size={19}
               className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
             />
-
             <input
               type="text"
               name="name"
@@ -86,13 +86,11 @@ export default function Register({ onLogin }) {
         {/* Email */}
         <div>
           <label className={labelClass}>Email address</label>
-
           <div className="relative">
             <Mail
               size={19}
               className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
             />
-
             <input
               type="email"
               name="email"
@@ -109,13 +107,11 @@ export default function Register({ onLogin }) {
         {/* Password */}
         <div>
           <label className={labelClass}>Password</label>
-
           <div className="relative">
             <Lock
               size={19}
               className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
             />
-
             <input
               type="password"
               name="password"
@@ -128,10 +124,46 @@ export default function Register({ onLogin }) {
               required
             />
           </div>
-
           <p className="mt-2 text-xs text-gray-400">
             Use at least 8 characters for your password.
           </p>
+        </div>
+
+        {/* Role Selection */}
+        <div>
+          <label className={labelClass}>Select your role</label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() =>
+                setForm({ ...form, role: "student" })
+              }
+              className={`flex items-center justify-center gap-2 rounded-xl border p-4 text-sm font-semibold transition ${
+                form.role === "student"
+                  ? "border-purple-600 bg-purple-50 text-purple-700 ring-2 ring-purple-100"
+                  : "border-gray-200 bg-white text-gray-600 hover:border-purple-300"
+              }`}
+            >
+              <GraduationCap size={20} />
+              Student
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setForm({ ...form, role: "instructor" })
+              }
+              className={`flex items-center justify-center gap-2 rounded-xl border p-4 text-sm font-semibold transition ${
+                form.role === "instructor"
+                  ? "border-purple-600 bg-purple-50 text-purple-700 ring-2 ring-purple-100"
+                  : "border-gray-200 bg-white text-gray-600 hover:border-purple-300"
+              }`}
+            >
+              <Users size={20} />
+              Instructor
+            </button>
+          </div>
         </div>
 
         {/* Error */}
