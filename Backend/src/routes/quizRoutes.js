@@ -7,25 +7,18 @@ import {
   getQuizById,
   updateQuiz,
   deleteQuiz,
+  submitQuiz,
 } from "../controllers/quizController.js";
 
 import { protect } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-// Create Quiz
 router.post("/", protect, createQuiz);
-
-// Get All Quizzes
 router.get("/", protect, getQuizzes);
-
-// Get Single Quiz
+router.post("/:id/submit", protect, submitQuiz);
 router.get("/:id", protect, getQuizById);
-
-// Update Quiz
 router.put("/:id", protect, updateQuiz);
-
-// Delete Quiz
 router.delete("/:id", protect, deleteQuiz);
 
 export default router;

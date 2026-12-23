@@ -42,6 +42,7 @@ export default function Quizzes({ user }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [openingQuiz, setOpeningQuiz] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
@@ -56,10 +57,10 @@ export default function Quizzes({ user }) {
 
   const currentUserId = user?._id || user?.id;
 
-  // Only instructors and admins can create quizzes.
   const canCreate =
     user?.role === "instructor" || user?.role === "admin";
 
+  // LOAD QUIZZES AND COURSES
   const loadData = async () => {
     try {
       setLoading(true);
@@ -83,6 +84,7 @@ export default function Quizzes({ user }) {
     loadData();
   }, []);
 
+  // CHECK QUIZ CREATOR
   const isCreator = (quiz) => {
     const creatorId =
       typeof quiz.createdBy === "object"
@@ -95,6 +97,7 @@ export default function Quizzes({ user }) {
     );
   };
 
+  // CREATE QUIZ
   const openCreate = () => {
     if (!canCreate) return;
 
@@ -104,6 +107,7 @@ export default function Quizzes({ user }) {
     setShowForm(true);
   };
 
+  // EDIT QUIZ
   const openEdit = (quiz) => {
     if (!canCreate || !isCreator(quiz)) return;
 
@@ -128,6 +132,7 @@ export default function Quizzes({ user }) {
     setShowForm(true);
   };
 
+  // UPDATE QUESTION
   const updateQuestion = (index, field, value) => {
     setForm((previous) => ({
       ...previous,
@@ -137,6 +142,7 @@ export default function Quizzes({ user }) {
     }));
   };
 
+  // UPDATE OPTION
   const updateOption = (questionIndex, optionIndex, value) => {
     setForm((previous) => ({
       ...previous,
@@ -160,6 +166,7 @@ export default function Quizzes({ user }) {
     }));
   };
 
+  // ADD QUESTION
   const addQuestion = () => {
     setForm((previous) => ({
       ...previous,
@@ -167,6 +174,7 @@ export default function Quizzes({ user }) {
     }));
   };
 
+  // REMOVE QUESTION
   const removeQuestion = (index) => {
     setForm((previous) => ({
       ...previous,
@@ -177,6 +185,7 @@ export default function Quizzes({ user }) {
     }));
   };
 
+  // SAVE QUIZ
   const handleSave = async (event) => {
     event.preventDefault();
 
@@ -189,14 +198,13 @@ export default function Quizzes({ user }) {
 
     for (let i = 0; i < form.questions.length; i++) {
       const question = form.questions[i];
-
       const options = question.options.map((option) => option.trim());
 
       if (
         !question.questionText.trim() ||
         options.some((option) => !option) ||
         new Set(options).size !== options.length ||
-        !question.correctAnswer ||
+        !question.correctAnswer.trim() ||
         !options.includes(question.correctAnswer.trim())
       ) {
         setError(
@@ -248,6 +256,7 @@ export default function Quizzes({ user }) {
     }
   };
 
+  // DELETE QUIZ
   const handleDelete = async (id) => {
     if (!window.confirm("Are you sure you want to delete this quiz?")) {
       return;
@@ -265,6 +274,7 @@ export default function Quizzes({ user }) {
     }
   };
 
+  // START QUIZ
   const startQuiz = async (quiz) => {
     try {
       setOpeningQuiz(true);
@@ -282,50 +292,59 @@ export default function Quizzes({ user }) {
     }
   };
 
-  const submitQuiz = () => {
-    if (!activeQuiz) return;
+  // SUBMIT QUIZ AND SAVE ATTEMPT IN DATABASE
+  const submitQuiz = async () => {
+    if (!activeQuiz || submitting) return;
 
     const unanswered = activeQuiz.questions.some(
       (_, index) =>
-        answers[index] === undefined ||
-        answers[index] === ""
+        answers[index] === undefined || answers[index] === ""
     );
 
     if (unanswered) {
-      setError("Please answer every question before submitting.");
+      setError("Please answer every question.");
       return;
     }
 
-    let score = 0;
-    let total = 0;
+    try {
+      setSubmitting(true);
+      setError("");
 
-    activeQuiz.questions.forEach((question, index) => {
-      const marks = Number(question.marks || 1);
-      total += marks;
+      const response = await quizAPI.submit(
+        activeQuiz._id,
+        answers
+      );
 
-      if (answers[index] === question.correctAnswer) {
-        score += marks;
+      if (!response.success || !response.result) {
+        throw new Error("Invalid quiz submission response.");
       }
-    });
 
-    setResult({
-      score,
-      total,
-      percentage: total
-        ? Math.round((score / total) * 100)
-        : 0,
-    });
+      const resultData = response.result;
 
-    setError("");
+      setResult({
+        score: resultData.score,
+        total: resultData.totalMarks,
+        percentage: resultData.percentage,
+      });
+
+    } catch (err) {
+      console.error("SUBMIT QUIZ ERROR:", err);
+      setError(err.message || "Unable to submit quiz.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
+  // CLOSE QUIZ
   const closeQuiz = () => {
     setActiveQuiz(null);
     setAnswers({});
     setResult(null);
     setError("");
+    setSubmitting(false);
   };
 
+  // SEARCH QUIZZES
   const filteredQuizzes = quizzes.filter((quiz) => {
     const query = search.toLowerCase();
 
@@ -451,20 +470,16 @@ export default function Quizzes({ user }) {
 
         {loading ? (
           <div className="flex min-h-64 items-center justify-center">
-            <Loader2
-              size={35}
-              className="animate-spin text-purple-700"
-            />
+            <Loader2 size={35} className="animate-spin text-purple-700" />
           </div>
         ) : filteredQuizzes.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-6 py-16 text-center">
-            <ClipboardList
-              size={35}
-              className="mx-auto mb-4 text-purple-700"
-            />
+            <ClipboardList size={35} className="mx-auto mb-4 text-purple-700" />
+
             <h3 className="text-xl font-bold text-gray-900">
               {search ? "No matching quizzes" : "No quizzes available"}
             </h3>
+
             <p className="mt-2 text-sm text-gray-500">
               {search
                 ? "Try another search."
@@ -696,11 +711,7 @@ export default function Quizzes({ user }) {
                     <textarea
                       value={question.questionText}
                       onChange={(event) =>
-                        updateQuestion(
-                          index,
-                          "questionText",
-                          event.target.value
-                        )
+                        updateQuestion(index, "questionText", event.target.value)
                       }
                       required
                       rows={2}
@@ -725,11 +736,7 @@ export default function Quizzes({ user }) {
                           <input
                             value={option}
                             onChange={(event) =>
-                              updateOption(
-                                index,
-                                optionIndex,
-                                event.target.value
-                              )
+                              updateOption(index, optionIndex, event.target.value)
                             }
                             required
                             placeholder={`Option ${optionIndex + 1}`}
@@ -747,11 +754,7 @@ export default function Quizzes({ user }) {
                       <select
                         value={question.correctAnswer}
                         onChange={(event) =>
-                          updateQuestion(
-                            index,
-                            "correctAnswer",
-                            event.target.value
-                          )
+                          updateQuestion(index, "correctAnswer", event.target.value)
                         }
                         required
                         className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm outline-none focus:border-purple-500"
@@ -781,11 +784,7 @@ export default function Quizzes({ user }) {
                         step="1"
                         value={question.marks}
                         onChange={(event) =>
-                          updateQuestion(
-                            index,
-                            "marks",
-                            event.target.value
-                          )
+                          updateQuestion(index, "marks", event.target.value)
                         }
                         required
                         className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-purple-500"
@@ -839,7 +838,8 @@ export default function Quizzes({ user }) {
             <div className="mb-6 flex items-center justify-between gap-3">
               <button
                 onClick={closeQuiz}
-                className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-600 hover:bg-gray-50"
+                disabled={submitting}
+                className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-50"
               >
                 <ArrowLeft size={17} />
                 Exit Quiz
@@ -930,6 +930,7 @@ export default function Quizzes({ user }) {
                           return (
                             <button
                               key={optionIndex}
+                              disabled={submitting}
                               onClick={() => {
                                 setAnswers((previous) => ({
                                   ...previous,
@@ -941,7 +942,7 @@ export default function Quizzes({ user }) {
                                 selected
                                   ? "border-purple-500 bg-purple-50 text-purple-800"
                                   : "border-gray-200 text-gray-700 hover:border-purple-300 hover:bg-purple-50/50"
-                              }`}
+                              } disabled:cursor-not-allowed disabled:opacity-60`}
                             >
                               <span
                                 className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
@@ -966,16 +967,25 @@ export default function Quizzes({ user }) {
 
                 <div className="mt-6 rounded-2xl border border-gray-100 bg-white p-5">
                   <p className="mb-4 text-sm text-gray-500">
-                    Answered {answeredCount} of{" "}
-                    {activeQuiz.questions.length} questions.
+                    Answered {answeredCount} of {activeQuiz.questions.length} questions.
                   </p>
 
                   <button
                     onClick={submitQuiz}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-purple-700 px-5 py-3.5 font-bold text-white hover:bg-purple-800"
+                    disabled={submitting}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-purple-700 px-5 py-3.5 font-bold text-white hover:bg-purple-800 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    Submit Quiz
-                    <ChevronRight size={18} />
+                    {submitting ? (
+                      <>
+                        <Loader2 size={18} className="animate-spin" />
+                        Submitting...
+                      </>
+                    ) : (
+                      <>
+                        Submit Quiz
+                        <ChevronRight size={18} />
+                      </>
+                    )}
                   </button>
                 </div>
               </>

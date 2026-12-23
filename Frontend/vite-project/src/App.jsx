@@ -89,10 +89,13 @@ function AuthApp() {
   }
 
   const userRole = String(user?.role || "").toLowerCase();
+
   const isInstructor = ["instructor", "admin"].includes(userRole);
+  const isStudent = userRole === "student";
 
   return (
     <Routes>
+
       {/* Public Routes */}
 
       <Route
@@ -201,6 +204,22 @@ function AuthApp() {
         }
       />
 
+      {/* Student Enrollment Routes */}
+
+      <Route
+        path="/my-courses"
+        element={
+          user && isStudent ? (
+            <MyCourses />
+          ) : (
+            <Navigate
+              to={user ? "/dashboard" : "/login"}
+              replace
+            />
+          )
+        }
+      />
+
       {/* Video Routes */}
 
       <Route
@@ -221,20 +240,6 @@ function AuthApp() {
         element={
           user && isInstructor ? (
             <CreateCourse />
-          ) : (
-            <Navigate
-              to={user ? "/dashboard" : "/login"}
-              replace
-            />
-          )
-        }
-      />
-
-      <Route
-        path="/my-courses"
-        element={
-          user && isInstructor ? (
-            <MyCourses />
           ) : (
             <Navigate
               to={user ? "/dashboard" : "/login"}
@@ -307,6 +312,7 @@ function AuthApp() {
           />
         }
       />
+
     </Routes>
   );
 }

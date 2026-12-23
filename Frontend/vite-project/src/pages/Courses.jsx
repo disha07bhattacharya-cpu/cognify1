@@ -1,10 +1,18 @@
 
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api } from "../services/api";
-import { BookOpen, Search, ArrowRight, Loader2 } from "lucide-react";
+import {
+  BookOpen,
+  Search,
+  ArrowRight,
+  Loader2,
+  ArrowLeft,
+} from "lucide-react";
 
 export default function Courses() {
+  const navigate = useNavigate();
+
   const [courses, setCourses] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -51,6 +59,16 @@ export default function Courses() {
   return (
     <main className="min-h-screen bg-[#f6f7fb] px-5 py-10 sm:px-8 lg:px-12">
       <div className="mx-auto max-w-7xl">
+
+        {/* Back Button */}
+        <button
+          onClick={() => navigate("/dashboard")}
+          className="mb-7 inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 shadow-sm transition hover:border-purple-300 hover:bg-purple-50 hover:text-purple-700"
+        >
+          <ArrowLeft size={18} />
+          Back
+        </button>
+
         <header className="mb-8">
           <span className="text-xs font-extrabold tracking-[2px] text-purple-700">
             LEARN SOMETHING NEW

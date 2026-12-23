@@ -4,166 +4,194 @@ import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   BookOpen,
+  CheckCircle,
   Loader2,
-  AlertCircle,
-  PlayCircle,
-  Clock,
+  Lock,
 } from "lucide-react";
-import { api } from "../services/api";
+
+import { courseAPI, enrollmentAPI } from "../services/api";
 
 export default function CourseDetails() {
   const { courseId } = useParams();
 
   const [course, setCourse] = useState(null);
+  const [isEnrolled, setIsEnrolled] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [enrolling, setEnrolling] = useState(false);
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
 
   useEffect(() => {
-    let active = true;
-
-    async function fetchCourse() {
+    async function loadCourse() {
       try {
         setLoading(true);
         setError("");
 
-        const result = await api(`/api/courses/${courseId}`);
+        const [courseResult, enrollmentResult] = await Promise.all([
+          courseAPI.getById(courseId),
+          enrollmentAPI.check(courseId),
+        ]);
 
-        if (!active) return;
-
-        const courseData = result.course || result;
-
-        if (!courseData?._id) {
-          throw new Error("Invalid course response from server.");
-        }
-
-        setCourse(courseData);
+        setCourse(courseResult.course || courseResult);
+        setIsEnrolled(enrollmentResult.isEnrolled);
       } catch (err) {
-        if (active) {
-          setError(err.message || "Unable to load course details.");
-        }
+        setError(err.message || "Unable to load course.");
       } finally {
-        if (active) setLoading(false);
+        setLoading(false);
       }
     }
 
-    fetchCourse();
-
-    return () => {
-      active = false;
-    };
+    loadCourse();
   }, [courseId]);
+
+  const handleEnroll = async () => {
+    try {
+      setEnrolling(true);
+      setError("");
+      setMessage("");
+
+      const result = await enrollmentAPI.enroll(courseId);
+
+      setIsEnrolled(true);
+      setMessage(result.message || "Successfully enrolled!");
+    } catch (err) {
+      setError(err.message || "Enrollment failed.");
+    } finally {
+      setEnrolling(false);
+    }
+  };
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f6f7fb]">
-        <div className="text-center">
-          <Loader2
-            size={35}
-            className="mx-auto animate-spin text-purple-700"
-          />
-          <p className="mt-3 text-sm text-gray-500">
-            Loading course details...
-          </p>
-        </div>
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="animate-spin" size={35} />
       </div>
     );
   }
 
-  if (error || !course) {
+  if (error && !course) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f6f7fb] p-5">
-        <div className="max-w-md rounded-2xl bg-white p-8 text-center shadow-sm">
-          <AlertCircle size={40} className="mx-auto text-red-500" />
-
-          <h2 className="mt-4 text-xl font-bold text-gray-900">
-            Course not found
-          </h2>
-
-          <p className="mt-2 text-sm text-gray-500">
-            {error || "This course is unavailable."}
-          </p>
-
-          <Link
-            to="/courses"
-            className="mt-6 inline-flex rounded-xl bg-purple-700 px-5 py-3 text-sm font-bold text-white hover:bg-purple-800"
-          >
-            Back to Courses
-          </Link>
-        </div>
-      </main>
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4">
+        <p className="text-red-600">{error}</p>
+        <Link to="/courses" className="text-blue-600">
+          Back to Courses
+        </Link>
+      </div>
     );
   }
 
+  if (!course) return null;
+
+  const price = Number(course.price || 0);
+  const image = course.thumbnail || course.image;
+
   return (
-    <main className="min-h-screen bg-[#f6f7fb] px-5 py-10 sm:px-8">
-      <div className="mx-auto max-w-6xl">
+    <div className="min-h-screen bg-gray-50 px-4 py-10">
+      <div className="max-w-5xl mx-auto">
+
         <Link
           to="/courses"
-          className="mb-7 inline-flex items-center gap-2 text-sm font-semibold text-purple-700 hover:text-purple-900"
+          className="inline-flex items-center gap-2 text-gray-600 hover:text-blue-600 mb-6"
         >
           <ArrowLeft size={18} />
           Back to Courses
         </Link>
 
-        <div className="grid overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm lg:grid-cols-2">
-          <div className="min-h-64 bg-purple-50">
-            {course.thumbnail ? (
-              <img
-                src={course.thumbnail}
-                alt={course.title}
-                className="h-full min-h-64 w-full object-cover"
-              />
-            ) : (
-              <div className="flex h-full min-h-64 items-center justify-center text-purple-400">
-                <BookOpen size={85} />
-              </div>
-            )}
-          </div>
+        <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
 
-          <div className="flex flex-col justify-center p-7 sm:p-10">
-            <span className="w-fit rounded-lg bg-purple-50 px-3 py-1.5 text-xs font-bold text-purple-700">
-              {course.category || "General"}
-            </span>
+          {image && (
+            <img
+              src={image}
+              alt={course.title}
+              className="w-full h-64 md:h-80 object-cover"
+            />
+          )}
 
-            <h1 className="mt-5 text-3xl font-extrabold text-gray-900">
+          <div className="p-6 md:p-8">
+
+            <div className="flex gap-3 flex-wrap mb-4">
+              {course.category && (
+                <span className="bg-blue-100 text-blue-700 px-3 py-1 rounded-full text-sm">
+                  {course.category}
+                </span>
+              )}
+
+              <span className="bg-gray-100 text-gray-700 px-3 py-1 rounded-full text-sm">
+                {price === 0 ? "Free Course" : `₹${price}`}
+              </span>
+            </div>
+
+            <h1 className="text-3xl font-bold text-gray-900 mb-4">
               {course.title}
             </h1>
 
-            <p className="mt-4 leading-7 text-gray-500">
-              {course.description || "No course description available."}
+            <p className="text-gray-600 leading-7 whitespace-pre-line">
+              {course.description || "No description available."}
             </p>
 
-            <div className="mt-7 flex flex-wrap items-center gap-5">
-              <div>
-                <p className="text-xs text-gray-400">Course Price</p>
-                <p className="mt-1 text-2xl font-extrabold text-purple-700">
-                  {Number(course.price) === 0
-                    ? "FREE"
-                    : `₹${course.price}`}
-                </p>
-              </div>
+            {error && (
+              <p className="mt-5 text-red-600">{error}</p>
+            )}
 
-              {course.duration && (
+            {message && (
+              <p className="mt-5 text-green-600">{message}</p>
+            )}
+
+            <div className="mt-8">
+
+              {isEnrolled ? (
+                <div className="space-y-4">
+                  <p className="flex items-center gap-2 text-green-600 font-semibold">
+                    <CheckCircle size={20} />
+                    You are enrolled in this course.
+                  </p>
+
+                  <Link
+                    to="/my-courses"
+                    className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg"
+                  >
+                    <BookOpen size={18} />
+                    Go to My Courses
+                  </Link>
+                </div>
+              ) : price > 0 ? (
                 <div>
-                  <p className="text-xs text-gray-400">Duration</p>
-                  <p className="mt-1 flex items-center gap-2 font-semibold text-gray-800">
-                    <Clock size={17} />
-                    {course.duration}
+                  <button
+                    disabled
+                    className="flex items-center gap-2 bg-gray-300 text-gray-600 px-6 py-3 rounded-lg cursor-not-allowed"
+                  >
+                    <Lock size={18} />
+                    Payment Required
+                  </button>
+
+                  <p className="text-sm text-gray-500 mt-2">
+                    Payment gateway integration is not available yet.
                   </p>
                 </div>
+              ) : (
+                <button
+                  onClick={handleEnroll}
+                  disabled={enrolling}
+                  className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-6 py-3 rounded-lg"
+                >
+                  {enrolling ? (
+                    <>
+                      <Loader2 size={18} className="animate-spin" />
+                      Enrolling...
+                    </>
+                  ) : (
+                    <>
+                      <BookOpen size={18} />
+                      Enroll for Free
+                    </>
+                  )}
+                </button>
               )}
-            </div>
 
-            <Link
-              to="/videos"
-              className="mt-8 inline-flex items-center justify-center gap-2 rounded-xl bg-purple-700 px-6 py-3.5 font-bold text-white transition hover:bg-purple-800"
-            >
-              <PlayCircle size={19} />
-              Explore Video Lessons
-            </Link>
+            </div>
           </div>
         </div>
       </div>
-    </main>
+    </div>
   );
 }

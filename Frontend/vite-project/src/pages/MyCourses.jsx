@@ -1,333 +1,180 @@
 
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { api } from "../services/api";
+import { Link, useNavigate } from "react-router-dom";
 import {
-  Plus,
   BookOpen,
-  Edit,
-  Trash2,
-  Eye,
-  EyeOff,
   Loader2,
+  ArrowRight,
   GraduationCap,
-  IndianRupee,
-  RefreshCw,
+  ArrowLeft,
 } from "lucide-react";
 
+import { enrollmentAPI } from "../services/api";
+
 export default function MyCourses() {
-  const [courses, setCourses] = useState([]);
+  const navigate = useNavigate();
+
+  const [enrollments, setEnrollments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [actionLoading, setActionLoading] = useState("");
-
-  async function loadCourses() {
-    setError("");
-
-    try {
-      const result = await api("/api/courses/mine");
-      setCourses(result.courses || []);
-    } catch (err) {
-      setError(err.message || "Failed to load your courses.");
-    } finally {
-      setLoading(false);
-    }
-  }
 
   useEffect(() => {
-    loadCourses();
+    async function fetchMyCourses() {
+      try {
+        setLoading(true);
+        setError("");
+
+        const result = await enrollmentAPI.getMyCourses();
+
+        setEnrollments(result.enrollments || []);
+      } catch (err) {
+        setError(err.message || "Failed to load your courses.");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    fetchMyCourses();
   }, []);
-
-  async function togglePublish(course) {
-    setError("");
-    setActionLoading(course._id);
-
-    try {
-      await api(`/api/courses/${course._id}`, {
-        method: "PUT",
-        body: JSON.stringify({
-          isPublished: !course.isPublished,
-        }),
-      });
-
-      await loadCourses();
-    } catch (err) {
-      setError(err.message || "Unable to update course status.");
-    } finally {
-      setActionLoading("");
-    }
-  }
-
-  async function deleteCourse(id) {
-    const confirmed = window.confirm(
-      "Are you sure you want to delete this course? This action cannot be undone."
-    );
-
-    if (!confirmed) return;
-
-    setError("");
-    setActionLoading(id);
-
-    try {
-      await api(`/api/courses/${id}`, {
-        method: "DELETE",
-      });
-
-      setCourses((current) =>
-        current.filter((course) => course._id !== id)
-      );
-    } catch (err) {
-      setError(err.message || "Unable to delete course.");
-    } finally {
-      setActionLoading("");
-    }
-  }
 
   if (loading) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f6f7fb]">
-        <div className="flex flex-col items-center gap-4">
-          <Loader2 size={38} className="animate-spin text-purple-700" />
-          <p className="text-sm font-medium text-gray-500">
-            Loading your courses...
-          </p>
-        </div>
-      </main>
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="animate-spin" size={35} />
+      </div>
     );
   }
 
-  const publishedCount = courses.filter(
-    (course) => course.isPublished
-  ).length;
-
-  const draftCount = courses.length - publishedCount;
-
   return (
-    <main className="min-h-screen bg-[#f6f7fb] px-5 py-10 sm:px-8 lg:px-12">
-      <div className="mx-auto max-w-7xl">
+    <div className="min-h-screen bg-gray-50 px-4 py-10">
+      <div className="max-w-6xl mx-auto">
 
-        {/* Header */}
-        <div className="mb-8 flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-          <div>
-            <span className="text-xs font-extrabold tracking-[2px] text-purple-700">
-              INSTRUCTOR PANEL
-            </span>
+        {/* Back Button */}
+        <button
+          onClick={() => navigate(-1)}
+          className="mb-7 inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+        >
+          <ArrowLeft size={18} />
+          Back
+        </button>
 
-            <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-gray-900 sm:text-4xl">
-              My Courses
-            </h1>
+        <h1 className="text-3xl font-bold text-gray-900">
+          My Courses
+        </h1>
 
-            <p className="mt-2 text-sm text-gray-500 sm:text-base">
-              Manage your courses and learning content.
-            </p>
-          </div>
+        <p className="text-gray-500 mt-2 mb-8">
+          Continue learning from your enrolled courses.
+        </p>
 
-          <Link
-            to="/create-course"
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-purple-700 px-5 py-3.5 text-sm font-bold text-white shadow-md shadow-purple-200 transition hover:bg-purple-800"
-          >
-            <Plus size={19} />
-            Create Course
-          </Link>
-        </div>
-
-        {/* Statistics */}
-        <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-gray-500">
-                Total Courses
-              </p>
-              <BookOpen className="text-purple-700" size={22} />
-            </div>
-            <h2 className="mt-3 text-3xl font-extrabold text-gray-900">
-              {courses.length}
-            </h2>
-          </div>
-
-          <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-gray-500">
-                Published
-              </p>
-              <Eye className="text-green-600" size={22} />
-            </div>
-            <h2 className="mt-3 text-3xl font-extrabold text-gray-900">
-              {publishedCount}
-            </h2>
-          </div>
-
-          <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-gray-500">
-                Drafts
-              </p>
-              <EyeOff className="text-orange-500" size={22} />
-            </div>
-            <h2 className="mt-3 text-3xl font-extrabold text-gray-900">
-              {draftCount}
-            </h2>
-          </div>
-        </div>
-
-        {/* Error */}
         {error && (
-          <div className="mb-6 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-sm text-red-600">{error}</p>
-
-            <button
-              onClick={loadCourses}
-              className="inline-flex items-center gap-2 text-sm font-bold text-red-700 hover:text-red-900"
-            >
-              <RefreshCw size={15} />
-              Try Again
-            </button>
-          </div>
+          <p className="text-red-600 bg-red-50 p-4 rounded-lg mb-5">
+            {error}
+          </p>
         )}
 
-        {/* Empty State */}
-        {courses.length === 0 ? (
-          <div className="flex min-h-[350px] flex-col items-center justify-center rounded-2xl border border-gray-100 bg-white px-5 text-center shadow-sm">
-            <div className="mb-5 rounded-full bg-purple-50 p-5 text-purple-700">
-              <GraduationCap size={45} />
-            </div>
+        {!error && enrollments.length === 0 ? (
+          <div className="bg-white rounded-xl shadow-sm p-10 text-center">
+            <GraduationCap
+              size={48}
+              className="mx-auto text-gray-400 mb-4"
+            />
 
-            <h2 className="text-xl font-bold text-gray-900">
-              No courses yet
+            <h2 className="text-xl font-semibold mb-2">
+              No enrolled courses yet
             </h2>
 
-            <p className="mt-2 max-w-md text-sm text-gray-500">
-              You haven't created any courses. Start sharing your knowledge
-              with students by creating your first course.
+            <p className="text-gray-500 mb-5">
+              Explore courses and start learning.
             </p>
 
             <Link
-              to="/create-course"
-              className="mt-6 inline-flex items-center gap-2 rounded-xl bg-purple-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-purple-800"
+              to="/courses"
+              className="inline-flex items-center gap-2 bg-blue-600 text-white px-5 py-3 rounded-lg hover:bg-blue-700 transition"
             >
-              <Plus size={18} />
-              Create Your First Course
+              Explore Courses
+              <ArrowRight size={18} />
             </Link>
           </div>
         ) : (
-          <>
-            {/* Course List Header */}
-            <div className="mb-5 flex items-center justify-between">
-              <h2 className="text-lg font-bold text-gray-900">
-                Your Courses
-              </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
 
-              <span className="text-sm text-gray-500">
-                {courses.length} {courses.length === 1 ? "course" : "courses"}
-              </span>
-            </div>
+            {enrollments.map((enrollment) => {
+              const course = enrollment.course;
 
-            {/* Course Grid */}
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {courses.map((course) => (
-                <article
-                  key={course._id}
-                  className="group overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm transition duration-300 hover:-translate-y-1 hover:shadow-xl"
+              if (!course) return null;
+
+              const image = course.thumbnail || course.image;
+              const progress = enrollment.progress || 0;
+
+              return (
+                <div
+                  key={enrollment._id}
+                  className="bg-white rounded-xl shadow-sm overflow-hidden"
                 >
-                  {/* Thumbnail */}
-                  <div className="relative h-48 overflow-hidden bg-purple-50">
-                    {course.thumbnail ? (
-                      <img
-                        src={course.thumbnail}
-                        alt={course.title}
-                        className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
-                      />
-                    ) : (
-                      <div className="flex h-full items-center justify-center text-purple-400">
-                        <BookOpen size={55} />
-                      </div>
-                    )}
 
-                    <span
-                      className={`absolute right-4 top-4 rounded-lg px-3 py-1.5 text-xs font-bold shadow-sm ${
-                        course.isPublished
-                          ? "bg-green-100 text-green-700"
-                          : "bg-orange-100 text-orange-700"
-                      }`}
-                    >
-                      {course.isPublished ? "Published" : "Draft"}
-                    </span>
-                  </div>
-
-                  {/* Course Content */}
-                  <div className="flex flex-col p-5">
-                    <div className="mb-3">
-                      <span className="rounded-lg bg-purple-50 px-3 py-1.5 text-xs font-bold text-purple-700">
-                        {course.category || "General"}
-                      </span>
+                  {image ? (
+                    <img
+                      src={image}
+                      alt={course.title}
+                      className="w-full h-48 object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-48 bg-blue-50 flex items-center justify-center">
+                      <BookOpen size={45} className="text-blue-400" />
                     </div>
+                  )}
 
-                    <h3 className="line-clamp-2 min-h-14 text-lg font-bold text-gray-900">
+                  <div className="p-5">
+
+                    <h2 className="text-lg font-bold text-gray-900 mb-2">
                       {course.title}
-                    </h3>
+                    </h2>
 
-                    <p className="mt-2 line-clamp-2 min-h-11 text-sm leading-6 text-gray-500">
-                      {course.description}
+                    <p className="text-gray-500 text-sm mb-4 line-clamp-3">
+                      {course.description || "No description available."}
                     </p>
 
-                    {/* Price */}
-                    <div className="mt-5 flex items-center gap-1 border-t border-gray-100 pt-4">
-                      <IndianRupee size={17} className="text-purple-700" />
+                    <div className="mb-4">
 
-                      <strong className="text-lg font-extrabold text-purple-700">
-                        {Number(course.price) === 0
-                          ? "Free Course"
-                          : course.price}
-                      </strong>
+                      <div className="flex justify-between text-sm mb-2">
+                        <span className="text-gray-500">Progress</span>
+                        <span className="font-semibold">
+                          {progress}%
+                        </span>
+                      </div>
+
+                      <div className="w-full bg-gray-200 rounded-full h-2">
+                        <div
+                          className="bg-blue-600 h-2 rounded-full"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, progress))}%`,
+                          }}
+                        />
+                      </div>
+
                     </div>
 
-                    {/* Actions */}
-                    <div className="mt-4 grid grid-cols-[1fr_1fr_auto] gap-2">
-                      <Link
-                        to={`/courses/${course._id}`}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-200 px-3 py-2.5 text-xs font-bold text-gray-700 transition hover:border-purple-300 hover:bg-purple-50 hover:text-purple-700"
-                      >
-                        <Edit size={15} />
-                        View
-                      </Link>
+                    <p className="text-xs text-green-600 mb-4">
+                      Status: {enrollment.paymentStatus}
+                    </p>
 
-                      <button
-                        onClick={() => togglePublish(course)}
-                        disabled={actionLoading === course._id}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-purple-50 px-3 py-2.5 text-xs font-bold text-purple-700 transition hover:bg-purple-100 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {actionLoading === course._id ? (
-                          <Loader2 size={15} className="animate-spin" />
-                        ) : course.isPublished ? (
-                          <>
-                            <EyeOff size={15} />
-                            Unpublish
-                          </>
-                        ) : (
-                          <>
-                            <Eye size={15} />
-                            Publish
-                          </>
-                        )}
-                      </button>
+                    <Link
+                      to={`/courses/${course._id}`}
+                      className="flex items-center justify-center gap-2 w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-lg transition"
+                    >
+                      View Course
+                      <ArrowRight size={18} />
+                    </Link>
 
-                      <button
-                        onClick={() => deleteCourse(course._id)}
-                        disabled={actionLoading === course._id}
-                        title="Delete course"
-                        aria-label={`Delete ${course.title}`}
-                        className="flex items-center justify-center rounded-lg bg-red-50 px-3 py-2.5 text-red-600 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
                   </div>
-                </article>
-              ))}
-            </div>
-          </>
+                </div>
+              );
+            })}
+
+          </div>
         )}
+
       </div>
-    </main>
+    </div>
   );
 }

@@ -79,9 +79,10 @@ export const courseAPI = {
 
   update: (id, body) => request(`/courses/${id}`, put(body)),
 
-  delete: (id) => request(`/courses/${id}`, {
-    method: "DELETE",
-  }),
+  delete: (id) =>
+    request(`/courses/${id}`, {
+      method: "DELETE",
+    }),
 };
 
 // VIDEO APIs
@@ -110,10 +111,21 @@ export const videoAPI = {
     }),
 };
 
-
 // ENROLLMENT APIs
 export const enrollmentAPI = {
-  getAll: () => request("/enrollments"),
+  enroll: (courseId) =>
+    request(`/enrollments/${courseId}`, {
+      method: "POST",
+    }),
+
+  getMyCourses: () =>
+    request("/enrollments/my-courses"),
+
+  check: (courseId) =>
+    request(`/enrollments/check/${courseId}`),
+
+  getAll: () =>
+    request("/enrollments"),
 };
 
 // PAYMENT APIs
@@ -122,31 +134,22 @@ export const paymentAPI = {
 };
 
 // NOTES APIs
-
 export const noteAPI = {
   getAll: () => request("/notes"),
 
   getById: (id) => request(`/notes/${id}`),
 
   create: (body) =>
-    request("/notes", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+    request("/notes", post(body)),
 
   update: (id, body) =>
-    request(`/notes/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
+    request(`/notes/${id}`, put(body)),
 
   delete: (id) =>
     request(`/notes/${id}`, {
       method: "DELETE",
     }),
 };
-
-
 
 // QUIZ APIs
 export const quizAPI = {
@@ -155,36 +158,41 @@ export const quizAPI = {
   getById: (id) => request(`/quizzes/${id}`),
 
   create: (body) =>
-    request("/quizzes", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+    request("/quizzes", post(body)),
 
   update: (id, body) =>
-    request(`/quizzes/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
+    request(`/quizzes/${id}`, put(body)),
 
   delete: (id) =>
     request(`/quizzes/${id}`, {
       method: "DELETE",
     }),
+
+  // Submit Quiz
+  submit: (id, answers) =>
+    request(`/quizzes/${id}/submit`, post({ answers })),
 };
-
-
 
 // PROGRESS APIs
 export const progressAPI = {
-  getAll: () => request("/progress"),
+  markVideoCompleted: (courseId, videoId) =>
+    request("/progress/complete", post({ courseId, videoId })),
+
+  getCourseProgress: (courseId) =>
+    request(`/progress/${courseId}`),
 };
 
 // DASHBOARD APIs
-
 export const instructorDashboardAPI = {
-  getStats: () => request("/dashboard/instructor"),
+  getStats: () =>
+    request("/dashboard/instructor"),
 };
 
+// Student Dashboard
+export const studentDashboardAPI = {
+  getStats: () =>
+    request("/dashboard/student"),
+};
 
 // LEARNING APIs
 export const learningAPI = {};

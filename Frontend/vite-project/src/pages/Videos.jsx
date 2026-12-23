@@ -1,12 +1,30 @@
 
 import { useEffect, useMemo, useState, useCallback } from "react";
 import {
-  Video, Plus, Search, Play, Edit, Trash2, X, Upload, Clock,
-  BookOpen, Loader2, AlertCircle, RefreshCw, GraduationCap,
-  PlayCircle, FileVideo, ChevronDown
+  Video,
+  Plus,
+  Search,
+  Play,
+  Edit,
+  Trash2,
+  X,
+  Upload,
+  Clock,
+  BookOpen,
+  Loader2,
+  AlertCircle,
+  RefreshCw,
+  GraduationCap,
+  PlayCircle,
+  FileVideo,
+  ChevronDown,
 } from "lucide-react";
 
-import { videoAPI, courseAPI } from "../services/api";
+import {
+  videoAPI,
+  courseAPI,
+  enrollmentAPI,
+} from "../services/api";
 
 export default function Videos({ user }) {
   const userRole = String(user?.role || "").toLowerCase();
@@ -34,7 +52,6 @@ export default function Videos({ user }) {
     file: null,
   });
 
-  // Always normalize API values into real Booleans.
   const normalizePublished = (value) =>
     value === true || value === "true";
 
@@ -47,23 +64,41 @@ export default function Videos({ user }) {
       setLoading(true);
       setError("");
 
-      const courseResponse = isInstructor
-        ? await courseAPI.getMine()
-        : await courseAPI.getAll();
+      let availableCourses = [];
 
-      const availableCourses = courseResponse.courses || [];
+      if (isInstructor) {
+        // Instructor/admin: load manageable courses.
+        const response = await courseAPI.getMine();
+        availableCourses = response.courses || [];
+      } else {
+        // Student: load only enrolled courses.
+        const response = await enrollmentAPI.getMyCourses();
+
+        availableCourses = (response.enrollments || [])
+          .map((enrollment) => enrollment.course)
+          .filter((course) => course && course._id);
+      }
+
       setCourses(availableCourses);
 
+      // Load videos for each available course.
       const videoResponses = await Promise.all(
         availableCourses.map(async (course) => {
           try {
             const response = await videoAPI.getByCourse(course._id);
 
-            return (response.videos || []).map((video) => ({
-              ...video,
-              isPublished: normalizePublished(video.isPublished),
-              course: video.course || course,
-            }));
+            const courseVideos = (response.videos || []).map(
+              (video) => ({
+                ...video,
+                isPublished: normalizePublished(video.isPublished),
+                course: video.course || course,
+              })
+            );
+
+            // Students must not see draft videos.
+            return isInstructor
+              ? courseVideos
+              : courseVideos.filter((video) => video.isPublished);
           } catch (err) {
             console.error(
               `Failed to load videos for ${course.title}:`,
@@ -78,6 +113,8 @@ export default function Videos({ user }) {
     } catch (err) {
       console.error("Failed to load videos:", err);
       setError(err.message || "Failed to load videos.");
+      setCourses([]);
+      setVideos([]);
     } finally {
       setLoading(false);
     }
@@ -200,7 +237,6 @@ export default function Videos({ user }) {
       return;
     }
 
-    // Capture edit state before resetting the form.
     const wasEditing = Boolean(editingVideo);
     const videoId = editingVideo?._id;
     const publishValue = Boolean(form.isPublished);
@@ -213,7 +249,10 @@ export default function Videos({ user }) {
       formData.append("title", form.title.trim());
       formData.append("description", form.description);
       formData.append("order", String(parsedOrder));
-      formData.append("isPublished", publishValue ? "true" : "false");
+      formData.append(
+        "isPublished",
+        publishValue ? "true" : "false"
+      );
 
       if (form.file) {
         formData.append("video", form.file);
@@ -228,14 +267,6 @@ export default function Videos({ user }) {
       }
 
       console.log("Video save response:", response);
-      console.log("Published value sent:", publishValue);
-
-      if (response.video) {
-        console.log(
-          "Published value returned by backend:",
-          response.video.isPublished
-        );
-      }
 
       resetForm();
       await loadData();
@@ -319,7 +350,10 @@ export default function Videos({ user }) {
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-4">
-        <Loader2 className="animate-spin text-purple-600" size={35} />
+        <Loader2
+          className="animate-spin text-purple-600"
+          size={35}
+        />
         <p className="text-sm text-slate-500">
           Loading your video library...
         </p>
@@ -347,7 +381,7 @@ export default function Videos({ user }) {
             <p className="text-slate-500 mt-2 text-sm">
               {isInstructor
                 ? "Manage your lessons and share knowledge with your students."
-                : "Continue learning with your available course lessons."}
+                : "Continue learning with your enrolled course lessons."}
             </p>
           </div>
 
@@ -399,7 +433,10 @@ export default function Videos({ user }) {
                     {stat.value}
                   </h2>
                 </div>
-                <div className={`h-12 w-12 rounded-xl flex items-center justify-center ${stat.color}`}>
+
+                <div
+                  className={`h-12 w-12 rounded-xl flex items-center justify-center ${stat.color}`}
+                >
                   {stat.icon}
                 </div>
               </div>
@@ -415,7 +452,11 @@ export default function Videos({ user }) {
               <AlertCircle size={19} />
               {error}
             </div>
-            <button onClick={loadData} className="p-2 text-red-700">
+
+            <button
+              onClick={loadData}
+              className="p-2 text-red-700"
+            >
               <RefreshCw size={18} />
             </button>
           </div>
@@ -426,7 +467,11 @@ export default function Videos({ user }) {
         <div className="bg-white border border-slate-200 rounded-2xl p-4 mb-7 shadow-sm">
           <div className="flex flex-col md:flex-row gap-3">
             <div className="relative flex-1">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={19} />
+              <Search
+                className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+                size={19}
+              />
+
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -436,20 +481,29 @@ export default function Videos({ user }) {
             </div>
 
             <div className="relative md:w-64">
-              <BookOpen className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={18} />
+              <BookOpen
+                className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                size={18}
+              />
+
               <select
                 value={selectedCourse}
                 onChange={(e) => setSelectedCourse(e.target.value)}
                 className="w-full appearance-none bg-slate-50 border border-slate-200 rounded-xl pl-11 pr-10 py-3.5 text-sm"
               >
                 <option value="all">All Courses</option>
+
                 {courses.map((course) => (
                   <option key={course._id} value={course._id}>
                     {course.title}
                   </option>
                 ))}
               </select>
-              <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+
+              <ChevronDown
+                className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                size={17}
+              />
             </div>
           </div>
         </div>
@@ -458,8 +512,11 @@ export default function Videos({ user }) {
 
         <div className="flex items-center justify-between mb-5">
           <h2 className="text-xl font-bold text-slate-900">
-            {selectedCourse === "all" ? "All Lessons" : "Course Lessons"}
+            {selectedCourse === "all"
+              ? "All Lessons"
+              : "Course Lessons"}
           </h2>
+
           <p className="text-sm text-slate-500">
             {filteredVideos.length} videos
           </p>
@@ -467,15 +524,23 @@ export default function Videos({ user }) {
 
         {filteredVideos.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-2xl py-16 px-5 text-center">
-            <FileVideo size={38} className="mx-auto text-purple-400 mb-5" />
+            <FileVideo
+              size={38}
+              className="mx-auto text-purple-400 mb-5"
+            />
+
             <h3 className="text-xl font-bold text-slate-800">
               No videos found
             </h3>
+
             <p className="text-slate-500 text-sm mt-2">
               {isInstructor
                 ? "You haven't uploaded any videos yet."
-                : "There are no available videos yet."}
+                : courses.length === 0
+                  ? "You haven't enrolled in any courses yet."
+                  : "No published lessons are available in your enrolled courses yet."}
             </p>
+
             {isInstructor && courses.length > 0 && (
               <button
                 onClick={openCreateForm}
@@ -494,11 +559,16 @@ export default function Videos({ user }) {
                 className="group bg-white border border-slate-200 rounded-2xl overflow-hidden hover:shadow-xl transition"
               >
                 <div className="relative aspect-video bg-gradient-to-br from-slate-900 via-purple-950 to-slate-900 flex items-center justify-center">
-                  <Play size={35} className="text-white fill-white" />
+                  <Play
+                    size={35}
+                    className="text-white fill-white"
+                  />
+
                   <span className="absolute bottom-3 right-3 bg-black/70 text-white text-xs px-2.5 py-1 rounded-lg">
                     <Clock size={12} className="inline mr-1" />
                     {formatDuration(video.duration)}
                   </span>
+
                   <span className="absolute top-3 left-3 bg-white/15 text-white text-xs px-3 py-1.5 rounded-lg">
                     Lesson {video.order}
                   </span>
@@ -514,11 +584,13 @@ export default function Videos({ user }) {
                   </h3>
 
                   {isInstructor && (
-                    <span className={`inline-flex mt-2 rounded-full px-3 py-1 text-xs font-semibold ${
-                      video.isPublished
-                        ? "bg-green-100 text-green-700"
-                        : "bg-yellow-100 text-yellow-700"
-                    }`}>
+                    <span
+                      className={`inline-flex mt-2 rounded-full px-3 py-1 text-xs font-semibold ${
+                        video.isPublished
+                          ? "bg-green-100 text-green-700"
+                          : "bg-yellow-100 text-yellow-700"
+                      }`}
+                    >
                       {video.isPublished ? "Published" : "Draft"}
                     </span>
                   )}
@@ -545,6 +617,7 @@ export default function Videos({ user }) {
                         >
                           <Edit size={17} />
                         </button>
+
                         <button
                           onClick={() => handleDelete(video)}
                           title="Delete video"
@@ -572,10 +645,12 @@ export default function Videos({ user }) {
                 <p className="text-xs text-purple-600 font-bold">
                   VIDEO MANAGEMENT
                 </p>
+
                 <h2 className="text-xl font-bold text-slate-900 mt-1">
                   {editingVideo ? "Edit Video" : "Upload New Video"}
                 </h2>
               </div>
+
               <button
                 onClick={resetForm}
                 disabled={submitting}
@@ -585,16 +660,23 @@ export default function Videos({ user }) {
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-6 space-y-5">
+            <form
+              onSubmit={handleSubmit}
+              className="p-6 space-y-5"
+            >
               <div>
                 <label className="block text-sm font-semibold mb-2">
                   Video Title
                 </label>
+
                 <input
                   required
                   value={form.title}
                   onChange={(e) =>
-                    setForm((prev) => ({ ...prev, title: e.target.value }))
+                    setForm((prev) => ({
+                      ...prev,
+                      title: e.target.value,
+                    }))
                   }
                   placeholder="e.g. Introduction to Python"
                   className="w-full border rounded-xl px-4 py-3"
@@ -606,15 +688,20 @@ export default function Videos({ user }) {
                   <label className="block text-sm font-semibold mb-2">
                     Select Course
                   </label>
+
                   <select
                     required
                     value={form.courseId}
                     onChange={(e) =>
-                      setForm((prev) => ({ ...prev, courseId: e.target.value }))
+                      setForm((prev) => ({
+                        ...prev,
+                        courseId: e.target.value,
+                      }))
                     }
                     className="w-full border rounded-xl px-4 py-3"
                   >
                     <option value="">Choose a course</option>
+
                     {courses.map((course) => (
                       <option key={course._id} value={course._id}>
                         {course.title}
@@ -628,11 +715,15 @@ export default function Videos({ user }) {
                 <label className="block text-sm font-semibold mb-2">
                   Description
                 </label>
+
                 <textarea
                   rows="3"
                   value={form.description}
                   onChange={(e) =>
-                    setForm((prev) => ({ ...prev, description: e.target.value }))
+                    setForm((prev) => ({
+                      ...prev,
+                      description: e.target.value,
+                    }))
                   }
                   placeholder="What will students learn?"
                   className="w-full border rounded-xl px-4 py-3 resize-none"
@@ -643,13 +734,17 @@ export default function Videos({ user }) {
                 <label className="block text-sm font-semibold mb-2">
                   Lesson Order
                 </label>
+
                 <input
                   type="number"
                   min="1"
                   required
                   value={form.order}
                   onChange={(e) =>
-                    setForm((prev) => ({ ...prev, order: e.target.value }))
+                    setForm((prev) => ({
+                      ...prev,
+                      order: e.target.value,
+                    }))
                   }
                   className="w-full border rounded-xl px-4 py-3"
                 />
@@ -663,6 +758,7 @@ export default function Videos({ user }) {
                     <p className="font-semibold text-slate-800">
                       Publish Video
                     </p>
+
                     <p className="text-xs text-slate-500 mt-1">
                       {form.isPublished
                         ? "Published — eligible students can watch this video."
@@ -682,12 +778,16 @@ export default function Videos({ user }) {
                       }))
                     }
                     className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
-                      form.isPublished ? "bg-green-600" : "bg-slate-300"
+                      form.isPublished
+                        ? "bg-green-600"
+                        : "bg-slate-300"
                     }`}
                   >
                     <span
                       className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                        form.isPublished ? "translate-x-6" : "translate-x-1"
+                        form.isPublished
+                          ? "translate-x-6"
+                          : "translate-x-1"
                       }`}
                     />
                   </button>
@@ -695,7 +795,13 @@ export default function Videos({ user }) {
 
                 <p className="mt-3 text-xs font-semibold">
                   Status:{" "}
-                  <span className={form.isPublished ? "text-green-600" : "text-amber-600"}>
+                  <span
+                    className={
+                      form.isPublished
+                        ? "text-green-600"
+                        : "text-amber-600"
+                    }
+                  >
                     {form.isPublished ? "PUBLISHED" : "DRAFT"}
                   </span>
                 </p>
@@ -703,13 +809,23 @@ export default function Videos({ user }) {
 
               <div>
                 <label className="block text-sm font-semibold mb-2">
-                  {editingVideo ? "Replace Video (Optional)" : "Video File"}
+                  {editingVideo
+                    ? "Replace Video (Optional)"
+                    : "Video File"}
                 </label>
+
                 <label className="border-2 border-dashed border-purple-200 bg-purple-50 rounded-2xl p-7 flex flex-col items-center cursor-pointer">
-                  <Upload size={25} className="text-purple-600 mb-3" />
+                  <Upload
+                    size={25}
+                    className="text-purple-600 mb-3"
+                  />
+
                   <span className="text-sm font-semibold text-slate-700 text-center">
-                    {form.file ? form.file.name : "Click to choose a video file"}
+                    {form.file
+                      ? form.file.name
+                      : "Click to choose a video file"}
                   </span>
+
                   <input
                     type="file"
                     accept="video/*"
@@ -741,10 +857,14 @@ export default function Videos({ user }) {
                   className="flex-1 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white rounded-xl py-3 font-semibold flex justify-center items-center gap-2"
                 >
                   {submitting ? (
-                    <Loader2 className="animate-spin" size={19} />
+                    <Loader2
+                      className="animate-spin"
+                      size={19}
+                    />
                   ) : (
                     <Upload size={18} />
                   )}
+
                   {submitting
                     ? "Saving..."
                     : editingVideo
@@ -767,10 +887,12 @@ export default function Videos({ user }) {
                 <h2 className="font-bold text-slate-900 truncate">
                   {selectedVideo.title}
                 </h2>
+
                 <p className="text-xs text-slate-500 mt-1">
                   {selectedVideo.course?.title || "Course lesson"}
                 </p>
               </div>
+
               <button
                 onClick={() => setSelectedVideo(null)}
                 className="h-10 w-10 rounded-xl bg-slate-100 flex items-center justify-center"
@@ -792,8 +914,10 @@ export default function Videos({ user }) {
               <p className="text-sm font-semibold text-slate-800 mb-2">
                 About this lesson
               </p>
+
               <p className="text-sm text-slate-500">
-                {selectedVideo.description || "No description available."}
+                {selectedVideo.description ||
+                  "No description available."}
               </p>
             </div>
           </div>

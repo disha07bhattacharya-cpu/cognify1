@@ -26,7 +26,14 @@ import {
   RefreshCw,
 } from "lucide-react";
 
-import { authAPI, courseAPI, videoAPI } from "../services/api";
+import {
+  authAPI,
+  courseAPI,
+  videoAPI,
+  progressAPI,
+  enrollmentAPI,
+  studentDashboardAPI,
+} from "../services/api";
 
 export default function Dashboard({ user, onLogout, onLogin }) {
   const navigate = useNavigate();
@@ -42,8 +49,24 @@ export default function Dashboard({ user, onLogout, onLogin }) {
 
   const [selectedVideo, setSelectedVideo] = useState(null);
 
-  const displayUser = profile || user;
+  // Video progress
+  const [courseProgress, setCourseProgress] = useState(null);
+  const [completedVideoIds, setCompletedVideoIds] = useState([]);
+  const [progressSaving, setProgressSaving] = useState(false);
+  const [progressMessage, setProgressMessage] = useState("");
 
+  // Student statistics
+  const [studentStats, setStudentStats] = useState({
+    enrolledCourses: 0,
+    completedCourses: 0,
+    quizzesAttempted: null,
+    learningHours: null,
+  });
+
+  const [statsLoading, setStatsLoading] = useState(true);
+  const [statsError, setStatsError] = useState("");
+
+  const displayUser = profile || user;
   const userRole = String(displayUser?.role || "").toLowerCase();
   const isInstructor = ["instructor", "admin"].includes(userRole);
 
@@ -100,6 +123,101 @@ export default function Dashboard({ user, onLogout, onLogin }) {
   }, [navigate, onLogin, onLogout]);
 
   // ======================================
+  // LOAD REAL STUDENT STATISTICS
+  // ======================================
+
+  useEffect(() => {
+    if (!displayUser || isInstructor) {
+      setStatsLoading(false);
+      return;
+    }
+
+    let active = true;
+
+    const loadStudentStats = async () => {
+      try {
+        setStatsLoading(true);
+        setStatsError("");
+
+        // Fetch enrollments and dashboard statistics
+        const [enrollmentResponse, dashboardResponse] =
+          await Promise.all([
+            enrollmentAPI.getMyCourses(),
+            studentDashboardAPI.getStats(),
+          ]);
+
+        const enrollments = Array.isArray(
+          enrollmentResponse.enrollments
+        )
+          ? enrollmentResponse.enrollments
+          : [];
+
+        const validEnrollments = enrollments.filter(
+          (enrollment) => enrollment.course?._id
+        );
+
+        // Fetch progress for enrolled courses
+        const progressResults = await Promise.all(
+          validEnrollments.map(async (enrollment) => {
+            try {
+              const result = await progressAPI.getCourseProgress(
+                enrollment.course._id
+              );
+
+              return result.progress || null;
+            } catch (err) {
+              console.error(
+                `Progress error for ${enrollment.course.title}:`,
+                err
+              );
+
+              return null;
+            }
+          })
+        );
+
+        const completedCourses = progressResults.filter(
+          (progress) =>
+            progress &&
+            (
+              progress.isCompleted === true ||
+              Number(progress.percentage) >= 100
+            )
+        ).length;
+
+        const dashboard = dashboardResponse.dashboard || {};
+
+        if (!active) return;
+
+        setStudentStats({
+          enrolledCourses: validEnrollments.length,
+          completedCourses,
+          quizzesAttempted: Number(
+            dashboard.quizzesAttempted || 0
+          ),
+          learningHours: null,
+        });
+      } catch (err) {
+        console.error("Student statistics error:", err);
+
+        if (active) {
+          setStatsError(
+            err.message || "Unable to load learning statistics."
+          );
+        }
+      } finally {
+        if (active) setStatsLoading(false);
+      }
+    };
+
+    loadStudentStats();
+
+    return () => {
+      active = false;
+    };
+  }, [displayUser?._id, displayUser?.id, isInstructor]);
+
+  // ======================================
   // LOAD FREE COURSE VIDEOS
   // ======================================
 
@@ -118,49 +236,33 @@ export default function Dashboard({ user, onLogout, onLogin }) {
         setVideosError("");
         setFreeVideos([]);
 
-        // Get all published courses.
         const courseResponse = await courseAPI.getAll();
-
-        console.log("COURSE API RESPONSE:", courseResponse);
 
         const courses = Array.isArray(courseResponse.courses)
           ? courseResponse.courses
           : [];
 
-        console.log("PUBLISHED COURSES:", courses);
-
-        // Find free and published courses.
-        const freeCourses = courses.filter((course) => {
-          return (
+        const freeCourses = courses.filter(
+          (course) =>
             course.isPublished === true &&
             Number(course.price) === 0
-          );
-        });
+        );
 
-        console.log("FREE COURSES:", freeCourses);
-
-        if (freeCourses.length === 0) {
-          if (active) setFreeVideos([]);
-          return;
-        }
-
-        // Fetch videos for every free course.
         const videoResponses = await Promise.all(
           freeCourses.map(async (course) => {
             try {
               const response = await videoAPI.getByCourse(course._id);
-
-              console.log(
-                `VIDEOS FOR ${course.title}:`,
-                response
-              );
 
               const courseVideos = Array.isArray(response.videos)
                 ? response.videos
                 : [];
 
               return courseVideos
-                .filter((video) => video.isPublished === true)
+                .filter(
+                  (video) =>
+                    video.isPublished === true ||
+                    video.isPublished === "true"
+                )
                 .map((video) => ({
                   ...video,
                   courseTitle: course.title,
@@ -177,12 +279,8 @@ export default function Dashboard({ user, onLogout, onLogin }) {
           })
         );
 
-        const allVideos = videoResponses.flat();
-
-        console.log("FINAL FREE VIDEOS:", allVideos);
-
         if (active) {
-          setFreeVideos(allVideos);
+          setFreeVideos(videoResponses.flat());
         }
       } catch (err) {
         console.error("FREE VIDEO FETCH ERROR:", err);
@@ -207,6 +305,158 @@ export default function Dashboard({ user, onLogout, onLogin }) {
   }, [displayUser?._id, displayUser?.id, userRole, isInstructor]);
 
   // ======================================
+  // LOAD SAVED COURSE PROGRESS
+  // ======================================
+
+  useEffect(() => {
+    if (!selectedVideo?.courseId) {
+      setCourseProgress(null);
+      setCompletedVideoIds([]);
+      setProgressMessage("");
+      return;
+    }
+
+    let active = true;
+
+    const fetchProgress = async () => {
+      try {
+        setCourseProgress(null);
+        setCompletedVideoIds([]);
+        setProgressMessage("");
+
+        const result = await progressAPI.getCourseProgress(
+          selectedVideo.courseId
+        );
+
+        if (!active) return;
+
+        const progress = result.progress || null;
+
+        setCourseProgress(progress);
+
+        const completedIds = (
+          progress?.completedVideos || []
+        )
+          .map((video) =>
+            typeof video === "string" ? video : video?._id
+          )
+          .filter(Boolean);
+
+        setCompletedVideoIds(completedIds);
+      } catch (err) {
+        console.error("Failed to load course progress:", err);
+      }
+    };
+
+    fetchProgress();
+
+    return () => {
+      active = false;
+    };
+  }, [selectedVideo?.courseId]);
+
+  // ======================================
+  // MARK VIDEO AS COMPLETED
+  // ======================================
+
+  const handleVideoCompleted = async (video) => {
+    if (!video?._id || !video?.courseId || progressSaving) {
+      return;
+    }
+
+    if (completedVideoIds.includes(video._id)) {
+      setProgressMessage("This lesson is already completed.");
+      return;
+    }
+
+    try {
+      setProgressSaving(true);
+      setProgressMessage("");
+
+      const result = await progressAPI.markVideoCompleted(
+        video.courseId,
+        video._id
+      );
+
+      if (result.progress) {
+        setCourseProgress(result.progress);
+
+        const completedIds = (
+          result.progress.completedVideos || []
+        )
+          .map((id) =>
+            typeof id === "string" ? id : id?._id
+          )
+          .filter(Boolean);
+
+        setCompletedVideoIds(completedIds);
+      } else {
+        setCompletedVideoIds((previous) => [
+          ...previous,
+          video._id,
+        ]);
+      }
+
+      setProgressMessage(
+        result.message || "Lesson completed successfully!"
+      );
+
+      // Refresh actual course completion count
+      if (result.progress?.isCompleted) {
+        const enrollmentResponse =
+          await enrollmentAPI.getMyCourses();
+
+        const enrollments = Array.isArray(
+          enrollmentResponse.enrollments
+        )
+          ? enrollmentResponse.enrollments
+          : [];
+
+        const validEnrollments = enrollments.filter(
+          (enrollment) => enrollment.course?._id
+        );
+
+        const progressResults = await Promise.all(
+          validEnrollments.map(async (enrollment) => {
+            try {
+              const response =
+                await progressAPI.getCourseProgress(
+                  enrollment.course._id
+                );
+
+              return response.progress || null;
+            } catch {
+              return null;
+            }
+          })
+        );
+
+        const completedCourses = progressResults.filter(
+          (progress) =>
+            progress &&
+            (
+              progress.isCompleted === true ||
+              Number(progress.percentage) >= 100
+            )
+        ).length;
+
+        setStudentStats((previous) => ({
+          ...previous,
+          completedCourses,
+        }));
+      }
+    } catch (err) {
+      console.error("Video completion error:", err);
+
+      setProgressMessage(
+        err.message || "Unable to save lesson progress."
+      );
+    } finally {
+      setProgressSaving(false);
+    }
+  };
+
+  // ======================================
   // LOGOUT
   // ======================================
 
@@ -228,21 +478,49 @@ export default function Dashboard({ user, onLogout, onLogin }) {
   };
 
   // ======================================
-  // STATISTICS
+  // STATISTICS DISPLAY
   // ======================================
 
   const stats = isInstructor
     ? [
-        { label: "My Courses", value: "04", icon: BookOpen },
-        { label: "Total Students", value: "128", icon: Users },
-        { label: "Total Lessons", value: "32", icon: PlayCircle },
-        { label: "Quizzes", value: "12", icon: ClipboardList },
+        { label: "My Courses", value: "—", icon: BookOpen },
+        { label: "Total Students", value: "—", icon: Users },
+        { label: "Total Lessons", value: "—", icon: PlayCircle },
+        { label: "Quizzes", value: "—", icon: ClipboardList },
       ]
     : [
-        { label: "Enrolled Courses", value: "03", icon: BookOpen },
-        { label: "Completed Courses", value: "01", icon: GraduationCap },
-        { label: "Quizzes Attempted", value: "08", icon: ClipboardList },
-        { label: "Learning Hours", value: "24h", icon: Clock },
+        {
+          label: "Enrolled Courses",
+          value: statsLoading
+            ? "..."
+            : String(studentStats.enrolledCourses).padStart(2, "0"),
+          icon: BookOpen,
+        },
+        {
+          label: "Completed Courses",
+          value: statsLoading
+            ? "..."
+            : String(studentStats.completedCourses).padStart(2, "0"),
+          icon: GraduationCap,
+        },
+        {
+          label: "Quizzes Attempted",
+          value: statsLoading
+            ? "..."
+            : studentStats.quizzesAttempted === null
+              ? "Not tracked"
+              : String(studentStats.quizzesAttempted),
+          icon: ClipboardList,
+        },
+        {
+          label: "Learning Hours",
+          value: statsLoading
+            ? "..."
+            : studentStats.learningHours === null
+              ? "Not tracked"
+              : `${studentStats.learningHours}h`,
+          icon: Clock,
+        },
       ];
 
   // ======================================
@@ -271,6 +549,7 @@ export default function Dashboard({ user, onLogout, onLogin }) {
             className="mx-auto animate-spin text-purple-700"
             size={38}
           />
+
           <p className="mt-3 text-sm text-gray-500">
             Loading your dashboard...
           </p>
@@ -371,6 +650,8 @@ export default function Dashboard({ user, onLogout, onLogin }) {
             </>
           )}
         </nav>
+
+        {/* ACCOUNT */}
 
         <div className="mt-8 border-t border-gray-100 pt-6">
           <p className="mb-3 px-4 text-xs font-bold tracking-widest text-gray-400">
@@ -483,6 +764,7 @@ export default function Dashboard({ user, onLogout, onLogin }) {
 
               <div className="min-w-0">
                 <p className="text-xs text-gray-400">Full Name</p>
+
                 <p className="truncate text-sm font-semibold text-gray-800">
                   {displayUser?.name || "Not available"}
                 </p>
@@ -494,6 +776,7 @@ export default function Dashboard({ user, onLogout, onLogin }) {
 
               <div className="min-w-0">
                 <p className="text-xs text-gray-400">Email Address</p>
+
                 <p className="truncate text-sm font-semibold text-gray-800">
                   {displayUser?.email || "Not available"}
                 </p>
@@ -554,29 +837,44 @@ export default function Dashboard({ user, onLogout, onLogin }) {
 
         {/* STATISTICS */}
 
-        <section className="mb-9 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
-          {stats.map((item) => {
-            const Icon = item.icon;
+        <section className="mb-9">
+          {statsError && !isInstructor && (
+            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              <AlertCircle size={17} className="mr-2 inline" />
+              {statsError}
+            </div>
+          )}
 
-            return (
-              <div
-                className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm transition hover:-translate-y-1 hover:shadow-md"
-                key={item.label}
-              >
-                <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-purple-50 text-purple-700">
-                  <Icon size={22} />
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+            {stats.map((item) => {
+              const Icon = item.icon;
+
+              return (
+                <div
+                  key={item.label}
+                  className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm transition hover:-translate-y-1 hover:shadow-md"
+                >
+                  <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-purple-50 text-purple-700">
+                    <Icon size={22} />
+                  </div>
+
+                  <p className="text-sm font-medium text-gray-500">
+                    {item.label}
+                  </p>
+
+                  <h2
+                    className={`mt-2 font-extrabold text-gray-900 ${
+                      item.value === "Not tracked"
+                        ? "text-lg"
+                        : "text-3xl"
+                    }`}
+                  >
+                    {item.value}
+                  </h2>
                 </div>
-
-                <p className="text-sm font-medium text-gray-500">
-                  {item.label}
-                </p>
-
-                <h2 className="mt-2 text-3xl font-extrabold text-gray-900">
-                  {item.value}
-                </h2>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </section>
 
         {/* FREE COURSE VIDEOS */}
@@ -620,6 +918,7 @@ export default function Dashboard({ user, onLogout, onLogin }) {
                 {videosError}
 
                 <button
+                  type="button"
                   onClick={() => window.location.reload()}
                   className="ml-3 inline-flex items-center gap-1 font-bold underline"
                 >
@@ -848,6 +1147,7 @@ export default function Dashboard({ user, onLogout, onLogin }) {
               controls
               autoPlay
               playsInline
+              onEnded={() => handleVideoCompleted(selectedVideo)}
               className="max-h-[65vh] w-full bg-black"
             >
               Your browser does not support video playback.
@@ -861,6 +1161,74 @@ export default function Dashboard({ user, onLogout, onLogin }) {
               <p className="text-sm text-gray-500">
                 {selectedVideo.description || "No description available."}
               </p>
+
+              {courseProgress && (
+                <div className="mt-5 rounded-xl bg-gray-50 p-4">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-sm font-semibold text-gray-700">
+                      Course Progress
+                    </span>
+
+                    <span className="text-sm font-bold text-purple-700">
+                      {courseProgress.percentage || 0}%
+                    </span>
+                  </div>
+
+                  <div className="h-2 overflow-hidden rounded-full bg-gray-200">
+                    <div
+                      className="h-full rounded-full bg-purple-600 transition-all duration-500"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(0, courseProgress.percentage || 0)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+
+                  <p className="mt-2 text-xs text-gray-500">
+                    {courseProgress.completedCount || 0} of{" "}
+                    {courseProgress.totalVideos || 0} lessons completed
+                  </p>
+                </div>
+              )}
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+                <div className="min-w-0 flex-1 text-sm">
+                  {progressMessage && (
+                    <p
+                      className={
+                        progressMessage.toLowerCase().includes("unable")
+                          ? "text-red-600"
+                          : "text-green-600"
+                      }
+                    >
+                      {progressMessage}
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleVideoCompleted(selectedVideo)}
+                  disabled={
+                    progressSaving ||
+                    completedVideoIds.includes(selectedVideo._id)
+                  }
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-green-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {progressSaving ? (
+                    <>
+                      <Loader2 size={17} className="animate-spin" />
+                      Saving...
+                    </>
+                  ) : completedVideoIds.includes(selectedVideo._id) ? (
+                    "✓ Completed"
+                  ) : (
+                    "Mark as Completed"
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>
